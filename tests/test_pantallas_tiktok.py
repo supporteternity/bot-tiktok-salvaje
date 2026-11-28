@@ -34,6 +34,19 @@ def falso():
         # Caso real del 27 nov (@persona.dos): ya hay conversación (un «Hola» nuestro) y aun así la cabecera sale vacía.
         "sin_cabecera": Persona("sin_cabecera", "890", nueva=True, previos=1, previos_texto="Hola"),
         "otra_abierta": Persona("otra_abierta", "891", nueva=True, previos=1, previos_texto="Hola", conv_abierta="ana"),
+        # Avisos rojos bajo el mensaje (textos del repositorio 11AnJo/tiktok_dm; en español, por calibrar).
+        "rapida": Persona("rapida", "901", mensajes="no_entrega",
+                          aviso_texto="You are sending messages too fast. Take a rest."),
+        "rapida_es": Persona("rapida_es", "902", mensajes="no_entrega",
+                             aviso_texto="Estás enviando mensajes demasiado rápido. Tómate un descanso."),
+        "castigada": Persona("castigada", "903", mensajes="no_entrega",
+                             aviso_texto="Due to multiple Community Guideline violations, you’re temporarily prevented "
+                                         "from sending and receiving messages. View details in your app notifications."),
+        "infringe": Persona("infringe", "904", mensajes="no_entrega",
+                            aviso_texto="This message violated our Community Guidelines. We restrict certain content "
+                                        "and actions to protect our community. If you believe this was a mistake, tap"),
+        "limite": Persona("limite", "905", mensajes="no_entrega",
+                          aviso_texto="Chat messages limit reached. You will not be able to send messages to this user."),
     })
 
 
@@ -87,6 +100,33 @@ def test_dm_cerrado(tt, falso):
 
 def test_dm_no_entregado_cuenta_como_cerrado(tt):
     assert tt.enviar_dm("noentrega", "Hola", simulado=False) == "cerrado"
+
+
+@pytest.mark.parametrize("usuario, clase", [
+    ("rapida", "demasiado_rapido"), ("rapida_es", "demasiado_rapido"), ("castigada", "restringido")])
+def test_aviso_de_ritmo_bajo_el_mensaje_frena(tt, falso, usuario, clase):
+    """El aviso rojo bajo NUESTRO mensaje no lo ve el vigía (está dentro de la lista del chat). Si dice que vamos
+    demasiado rápido o que la cuenta tiene los mensajes bloqueados, hay que frenar, no seguir con el siguiente."""
+    with pytest.raises(AvisoTikTok) as e:
+        tt.enviar_dm(usuario, "Hola", simulado=False)
+    assert e.value.clase == clase
+    assert getattr(e.value, "tras_enviar", False)  # ya se pulsó enviar: nunca se reenvía a ciegas
+    assert e.value.captura and Path(e.value.captura).is_file()
+    assert len(falso.enviados) == 1
+
+
+def test_mensaje_rechazado_por_normas_es_bloqueado(tt):
+    """Mismo trato que el rechazo 7195: no le llegó y se le invita en público a escribir."""
+    assert tt.enviar_dm("infringe", "Hola", simulado=False) == "bloqueado"
+
+
+def test_otros_avisos_bajo_el_mensaje_siguen_como_cerrado(tt):
+    assert tt.enviar_dm("limite", "Hola", simulado=False) == "cerrado"
+
+
+def test_tras_un_corte_un_mensaje_con_aviso_no_cuenta_como_enviado(tt):
+    assert tt.enviar_dm("noentrega", "Hola", simulado=False) == "cerrado"
+    assert tt.dm_ya_enviado("noentrega") is False  # se ve nuestro mensaje, pero con el aviso: no le llegó
 
 
 def test_dm_sin_confirmacion_es_dudoso(tt, falso):

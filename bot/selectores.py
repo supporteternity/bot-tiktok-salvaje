@@ -207,3 +207,23 @@ AVISOS: dict[str, tuple[str, ...]] = {
         "verify your identity", "verifica tu identidad", "código que enviamos", "code we sent",
     ),
 }
+
+# POR CALIBRAR: aviso rojo bajo NUESTRO mensaje en el chat (`chat_aviso_mensaje`, dm-warning). El vigía no lo lee
+# (está dentro de la lista del chat). Textos en inglés del repositorio 11AnJo/tiktok_dm (auditoría 28 nov); los de
+# español son suposiciones. Se busca en minúsculas y con el apóstrofo recto. Se mira en este orden; lo que no
+# encaja en ninguno sigue como hasta ahora: «cerrado» (privacidad, solo amigos, límite con esa persona, cuenta
+# suspendida…).
+AVISOS_CHAT: dict[str, tuple[str, ...]] = {
+    # → freno «demasiado_rapido» (vigía/freno)
+    "demasiado_rapido": (
+        "too fast", "take a rest", "demasiado rápido", "demasiado rapido", "tómate un descanso", "tomate un descanso",
+    ),
+    # → freno «restringido»: es NUESTRA cuenta la que no puede enviar
+    "restringido": (
+        "temporarily prevented", "you're temporarily", "temporalmente",
+    ),
+    # → «bloqueado» (como el 7195): TikTok rechazó ese mensaje
+    "rechazado": (
+        "this message violated", "este mensaje infringe", "este mensaje incumple", "este mensaje viola",
+    ),
+}

@@ -13,7 +13,7 @@ import re
 from bot.pantallas import AvisoTikTok, ErrorPantalla, ResultadoEnvio
 from bot.pantallas import perfil as pantalla_perfil
 from bot.pantallas.comun import Contexto, escrito_bien, normalizar, teclear, vaciar
-from bot.selectores import sel, url_perfil
+from bot.selectores import AVISOS_CHAT, sel, url_perfil
 
 log = logging.getLogger("bot.pantallas.chat")
 
@@ -251,11 +251,38 @@ def _verificar(ctx: Contexto, usuario: str, texto: str, propios, antes: int) -> 
         log.warning("El último mensaje propio a @%s no coincide con el enviado", usuario)
         return "dudoso"
 
-    aviso = nuevo.locator(sel("chat_aviso_mensaje").css)
-    if aviso.count() and normalizar(aviso.first.inner_text()):
-        log.info("Mensaje a @%s no entregado: %s", usuario, normalizar(aviso.first.inner_text()))
+    texto_aviso = _aviso_de(nuevo)
+    if texto_aviso:
+        clase = clasificar_aviso(texto_aviso)
+        if clase in ("demasiado_rapido", "restringido"):
+            # Es un aviso sobre NUESTRA cuenta: se frena como con los avisos del vigía (auditoría 28 nov).
+            captura = None
+            try:
+                captura = str(ctx.nav.captura(f"aviso-chat-{clase}")[0])
+            except Exception as e:  # noqa: BLE001 — sin captura también hay que frenar
+                log.warning("No se pudo guardar la captura del aviso: %s", e)
+            raise AvisoTikTok(clase, f"Aviso de TikTok bajo el mensaje a @{usuario}: «{texto_aviso}»", captura)
+        if clase == "rechazado":
+            log.warning("TikTok rechazó el mensaje a @%s: %s", usuario, texto_aviso)
+            return "bloqueado"
+        log.info("Mensaje a @%s no entregado: %s", usuario, texto_aviso)
         return "cerrado"
     return "enviado"
+
+
+def _aviso_de(mensaje) -> str:
+    """Texto del aviso rojo bajo un mensaje del chat ('' si no hay)."""
+    aviso = mensaje.locator(sel("chat_aviso_mensaje").css)
+    return normalizar(aviso.first.inner_text()) if aviso.count() else ""
+
+
+def clasificar_aviso(texto: str) -> str:
+    """demasiado_rapido | restringido | rechazado | cerrado (ver AVISOS_CHAT en selectores.py)."""
+    buscado = normalizar(texto).casefold().replace("’", "'")
+    for clase, frases in AVISOS_CHAT.items():
+        if any(frase in buscado for frase in frases):
+            return clase
+    return "cerrado"
 
 
 def ya_enviado(ctx: Contexto, usuario: str) -> bool | None:
@@ -269,6 +296,8 @@ def ya_enviado(ctx: Contexto, usuario: str) -> bool | None:
     except Exception as e:  # noqa: BLE001
         log.warning("No se pudo abrir el chat con @%s para comprobar: %s", usuario, e)
         return None
-    if ctx.aparece(_propios(ctx), ctx.verificar_ms):
-        return True
+    propios = _propios(ctx)
+    if ctx.aparece(propios, ctx.verificar_ms):
+        # Nuestro último mensaje con aviso rojo debajo (p. ej. el bot frenó por ese aviso): no le llegó.
+        return not _aviso_de(propios.nth(propios.count() - 1))
     return None if ctx.loc(sel("chat_mensaje")).count() == 0 else False

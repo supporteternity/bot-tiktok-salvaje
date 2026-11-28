@@ -33,6 +33,7 @@ class Persona:
     # Chat que carga despacio: los mensajes ya guardados salen pasados estos ms (0 = enseguida)
     carga_lenta_ms: int = 0
     conv_abierta: str | None = None  # conversación que TikTok deja seleccionada (por defecto, la suya)
+    aviso_texto: str = "Este mensaje no se pudo enviar"  # texto del aviso rojo bajo el mensaje (mensajes="no_entrega")
 
 
 @dataclass
@@ -149,7 +150,9 @@ class FalsoTikTok:
         propio = (f'<div data-e2e="dm-new-chat-item"><a href="/@{self.cuenta}"><span data-e2e="chat-avatar"></span></a>'
                   '<div data-e2e="dm-new-message-text"><p>{texto}</p></div><div data-e2e="dm-warning">{aviso}</div></div>')
         previos = "".join(propio.format(texto=p.previos_texto, aviso="") for _ in range(p.previos))
-        previos += "".join(propio.format(texto=t.replace("<", "&lt;"), aviso="") for t in p.guardados)
+        # Con «no_entrega» el aviso rojo sigue debajo del mensaje al volver a abrir el chat.
+        aviso_guardado = p.aviso_texto if p.mensajes == "no_entrega" else ""
+        previos += "".join(propio.format(texto=t.replace("<", "&lt;"), aviso=aviso_guardado) for t in p.guardados)
         lento = ""
         if p.carga_lenta_ms and previos:
             lento = (f"<script>setTimeout(() => {{ document.querySelector('[role=log]').innerHTML = {json.dumps(previos)}; }}, "
@@ -162,7 +165,7 @@ class FalsoTikTok:
                      '<div contenteditable="true" role="textbox" aria-label="Enviar un mensaje…"></div></div></div></div>')
         script = """
 <script>
-const modo = %(modo)s, plantilla = %(plantilla)s;
+const modo = %(modo)s, plantilla = %(plantilla)s, avisoTexto = %(aviso)s;
 const editor = document.querySelector('[role=textbox]');
 if (editor) editor.addEventListener('keydown', async (e) => {
   if (e.key !== 'Enter' || e.shiftKey) return;
@@ -171,12 +174,13 @@ if (editor) editor.addEventListener('keydown', async (e) => {
   editor.innerHTML = '';
   await fetch('/api/im/send', {method: 'POST', body: JSON.stringify({u: %(uid)s, texto})});
   if (modo === 'sin_eco') return;
-  const aviso = modo === 'no_entrega' ? 'Este mensaje no se pudo enviar' : '';
+  const aviso = modo === 'no_entrega' ? avisoTexto : '';
   const div = document.createElement('div');
   div.innerHTML = plantilla.replace('{texto}', texto.replace(/</g, '&lt;')).replace('{aviso}', aviso);
   document.querySelector('[role=log]').appendChild(div.firstChild);
 });
-</script>""" % {"modo": json.dumps(p.mensajes), "plantilla": json.dumps(propio), "uid": json.dumps(p.user_id)}
+</script>""" % {"modo": json.dumps(p.mensajes), "plantilla": json.dumps(propio), "uid": json.dumps(p.user_id),
+       "aviso": json.dumps(p.aviso_texto)}
         # Como la real (27 nov): cada conversación lleva su id «0:1:<id de la persona>:<id propio>» y la abierta,
         # aria-selected="true". `conv_abierta` = de quién es la conversación que TikTok deja seleccionada.
         abierta = self.personas.get(p.conv_abierta or "", p)
