@@ -61,6 +61,17 @@ def test_4_captcha_o_verificacion_parado_revision_inmediato(conn):
     assert freno.Freno(conn).aviso("verificacion", "", None, AHORA).modo == "parado_revision"
 
 
+def test_cuenta_de_empresa_para_y_pide_hablar_con_soporte(conn):
+    """Auditoría 28 nov: los privados de una cuenta de empresa van al «Centro para empresas» y el bot no sabe
+    escribir ahí. Se para (no es un aviso de ritmo: no baja el nivel ni cuenta para los 3 avisos en 7 días)."""
+    config.guardar(conn, "nivel_ritmo", 2)
+    r = freno.Freno(conn).aviso("cuenta_empresa", "llevó a /business-suite/messages", None, AHORA)
+    assert r.modo == "parado_revision" and r.alerta.tipo == "necesita_persona"
+    assert "empresa" in r.alerta.asunto and "soporte" in r.alerta.cuerpo
+    assert config.leer(conn, "nivel_ritmo") == 2
+    assert eventos(conn, "aviso_tiktok") == [] and len(eventos(conn, "cuenta_empresa")) == 1
+
+
 def test_5_sesion_cerrada(conn):
     r = freno.Freno(conn).aviso("sesion_cerrada", "", None, AHORA)
     assert r.modo == "sesion_cerrada" and r.alerta.tipo == "necesita_persona"

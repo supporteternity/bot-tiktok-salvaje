@@ -1,5 +1,6 @@
 """Bucle principal (E3) con pantallas y detector simulados y reloj falso."""
 
+import time as reloj_sistema
 import json
 import logging
 import random
@@ -135,6 +136,24 @@ def test_descanso_diario_y_autoprueba_una_vez(b, conn):
     assert b.pantallas.autopruebas == 1
     ev = conn.execute("SELECT detalle FROM eventos WHERE tipo='autoprueba'").fetchall()
     assert len(ev) == 1 and "OK" in ev[0][0]
+
+
+def test_en_el_descanso_diario_se_borran_las_capturas_viejas(b, conn):
+    """D65: las capturas de más de 30 días se borran una vez al día, en el descanso."""
+    import os
+
+    from bot import config as cfg_bot
+
+    carpeta = cfg_bot.carpeta_datos(crear=True) / "capturas"
+    carpeta.mkdir(parents=True, exist_ok=True)
+    vieja, nueva = carpeta / "vieja.png", carpeta / "nueva.png"
+    for ruta in (vieja, nueva):
+        ruta.write_text("x")
+    hace_40_dias = reloj_sistema.time() - 40 * 86_400
+    os.utime(vieja, (hace_40_dias, hace_40_dias))
+    ini, _ = b.ritmo.descanso_diario(T0 + timedelta(days=1))
+    b.vuelta(ini + timedelta(minutes=5))
+    assert not vieja.exists() and nueva.exists()
 
 
 def test_autoprueba_fallida_avisa_por_email(b, conn):

@@ -24,6 +24,8 @@ class PantallasFalsas:
     envios: list = field(default_factory=list)
     respuestas: list = field(default_factory=list)
     ya_hablados: set = field(default_factory=set)  # D36: chats donde ya hay mensajes nuestros
+    ids_chat: list = field(default_factory=list)  # user_id que recibió enviar_dm / dm_ya_enviado (enlace directo)
+    ultimo_aviso: tuple | None = None  # (texto, captura) de un aviso desconocido (D65)
 
     def _quiza_fallar(self, donde):
         if self.fallo_en == donde:
@@ -33,14 +35,16 @@ class PantallasFalsas:
         self._quiza_fallar("perfil")
         return self.perfiles.get(usuario, InfoPerfil(existe=True, puede_mensaje=True, nombre="Ana López"))
 
-    def enviar_dm(self, usuario, texto, simulado, solo_si_nuevo=False):
+    def enviar_dm(self, usuario, texto, simulado, solo_si_nuevo=False, user_id=None):
+        self.ids_chat.append(user_id)
         self._quiza_fallar("envio")
         if solo_si_nuevo and usuario in self.ya_hablados:
             return "ya_hablado"
         self.envios.append((usuario, texto, simulado))
         return self.envio
 
-    def dm_ya_enviado(self, usuario):
+    def dm_ya_enviado(self, usuario, user_id=None):
+        self.ids_chat.append(user_id)
         return self.ya_enviado
 
     def responder(self, reel_id, comentario_id, texto, simulado):
@@ -926,3 +930,88 @@ def test_comentar_a_mano_sale_ya_aunque_el_ritmo_diga_que_espere(entorno):
     assert conn.execute("SELECT estado FROM envios WHERE tipo = 'publica_manual'").fetchone()[0] == "enviado"
     assert ("respuesta_alt", "ok") in acciones(conn)
     assert estado(conn, "c1") == "completado_cerrado"  # el comentario no cambia de estado
+
+
+# ---------------------------------------------------------------- enlace directo al chat (auditoría 28 nov)
+
+
+def test_pasa_el_numero_interno_de_tiktok_para_abrir_el_chat_directo(entorno):
+    conn, p, r, ej = entorno
+    p.perfiles["ana"] = InfoPerfil(existe=True, puede_mensaje=True, user_id="7001", nombre="Ana López")
+    meter_comentario(conn, "c1", "ana")
+    hasta_parar(ej)
+    assert p.ids_chat == ["7001"]  # el perfil dio su número: la ficha pasa a ese número y se usa
+
+
+def test_sin_numero_interno_no_se_pasa(entorno):
+    conn, p, r, ej = entorno
+    meter_comentario(conn, "c1", "ana")  # contacto «u:ana»: no es un número de TikTok
+    hasta_parar(ej)
+    assert p.ids_chat == [None]
+
+
+def test_tras_un_corte_comprueba_con_el_numero_interno(entorno):
+    conn, p, r, ej = entorno
+    meter_comentario(conn, "c1", "ana", estado="dm_enviando", user_id="7001")
+    p.ya_enviado = True
+    hasta_parar(ej)
+    assert p.ids_chat == ["7001"]
+
+
+def test_mensaje_posterior_con_el_numero_interno(entorno):
+    conn, p, r, ej = entorno
+    with conn:
+        conn.execute("INSERT INTO contactos (user_id, usuario) VALUES ('7001', 'ana')")
+        conn.execute("INSERT INTO envios (user_id, usuario, tipo, creado_en, listo_desde, actualizado_en) "
+                     "VALUES ('7001', 'ana', 'dm', ?, ?, ?)", (*(ejecutor.iso(AHORA),) * 3,))
+    hasta_parar(ej)
+    assert p.ids_chat == ["7001"]
+
+
+# ---------------------------------------------------------------- D65: aviso desconocido bajo el mensaje
+
+
+def test_aviso_desconocido_cuenta_como_no_llego_y_deja_la_captura_en_el_registro(entorno):
+    conn, p, r, ej = entorno
+    p.envio, p.ultimo_aviso = "aviso", ("Texto raro de TikTok", "/datos/capturas/aviso.png")
+    meter_comentario(conn, "c1", "ana")
+    hasta_parar(ej)
+    assert acciones(conn)[0] == ("dm", "aviso")
+    assert contacto(conn, "ana")["resultado"] == "dm_no_entregado"  # se le invita en público a escribir
+    assert estado(conn, "c1") == "completado_cerrado"
+    ev = conn.execute("SELECT detalle, captura FROM eventos WHERE tipo = 'aviso_chat'").fetchone()
+    assert ev["detalle"].startswith("c1: ") and "Texto raro de TikTok" in ev["detalle"]
+    assert ev["captura"] == "/datos/capturas/aviso.png"
+
+
+def test_tres_avisos_desconocidos_seguidos_pausan_los_privados(entorno):
+    conn, p, r, ej = entorno
+    from bot import reglas
+    p.envio = "aviso"
+    _comentan(conn, "ana", "bea", "carla", "dani")
+    hasta_parar(ej)
+    assert [u for u, *_ in p.envios] == ["ana", "bea", "carla"]  # dani: sin intento de privado
+    assert reglas.privados_en_pausa(conn, AHORA) == AHORA + timedelta(hours=24)
+
+
+def test_avisos_desconocidos_y_no_llegados_se_suman_para_la_pausa(entorno):
+    conn, p, r, ej = entorno
+    from bot import reglas
+    with conn:
+        for i, res in enumerate(["dudoso", "aviso", "dudoso"]):
+            conn.execute("INSERT INTO acciones (tipo, comentario_id, resultado, hecho_en) VALUES ('dm', ?, ?, ?)",
+                         (f"x{i}", res, iso(AHORA)))
+    assert reglas.privados_en_pausa(conn, AHORA) == AHORA + timedelta(hours=24)
+
+
+def test_aviso_desconocido_en_un_mensaje_posterior_queda_como_dudoso(entorno):
+    conn, p, r, ej = entorno
+    p.envio, p.ultimo_aviso = "aviso", ("Texto raro", None)
+    with conn:
+        conn.execute("INSERT INTO contactos (user_id, usuario) VALUES ('7001', 'ana')")
+        conn.execute("INSERT INTO envios (user_id, usuario, tipo, creado_en, listo_desde, actualizado_en) "
+                     "VALUES ('7001', 'ana', 'seguimiento', ?, ?, ?)", (*(ejecutor.iso(AHORA),) * 3,))
+        conn.execute("INSERT INTO textos (tipo, contenido) VALUES ('seguimiento', '¿Pudiste verla?')")
+    hasta_parar(ej)
+    assert conn.execute("SELECT estado FROM envios").fetchone()[0] == "dudoso"
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'aviso_chat'").fetchone()[0] == 1

@@ -19,7 +19,9 @@ class InfoPerfil:
     te_sigue: bool | None = None  # ¿sigue a la cuenta del bot? None = no se pudo saber
 
 
-ResultadoEnvio = Literal["enviado", "cerrado", "dudoso", "ya_hablado", "bloqueado"]  # ya_hablado: D36, no se envió nada
+ResultadoEnvio = Literal["enviado", "cerrado", "dudoso", "ya_hablado", "bloqueado", "aviso"]  # ya_hablado: D36, no se envió nada
+# aviso (D65): debajo de nuestro mensaje salió un aviso de TikTok que el bot no conoce. Se trata como «no llegó»;
+# el texto y la captura quedan en `Pantallas.ultimo_aviso`.
 # bloqueado (27 nov): TikTok contestó al enviar que no lo deja pasar (código 7195, «sending_ban»). No le llegó.
 
 
@@ -51,7 +53,8 @@ ResultadoFijado = Literal["fijado", "error"]
 class AvisoTikTok(Exception):
     """TikTok muestra un aviso, captcha, verificación o cierra la sesión (lo detecta el vigía).
 
-    `clase`: demasiado_rapido | restringido | desconocido | captcha | verificacion | sesion_cerrada
+    `clase`: demasiado_rapido | restringido | desconocido | captcha | verificacion | sesion_cerrada |
+    cuenta_empresa (los privados se abren en el Centro para empresas: el bot no sabe escribir ahí)
     """
 
     def __init__(self, clase: str, detalle: str = "", captura: str | None = None):
@@ -68,11 +71,15 @@ class ErrorPantalla(Exception):
 
 
 class Pantallas(Protocol):
+    ultimo_aviso: tuple[str, str | None] | None  # (texto, captura) del aviso desconocido del último enviar_dm
+
     def abrir_perfil(self, usuario: str) -> InfoPerfil: ...
 
-    def enviar_dm(self, usuario: str, texto: str, simulado: bool, solo_si_nuevo: bool = False) -> ResultadoEnvio:
+    def enviar_dm(self, usuario: str, texto: str, simulado: bool, solo_si_nuevo: bool = False,
+                  user_id: str | None = None) -> ResultadoEnvio:
         """Abre el chat, escribe a ritmo humano y (si no es simulado) envía y verifica que aparece.
-        `solo_si_nuevo` (D36): si ya hay mensajes nuestros en el chat no escribe nada y devuelve «ya_hablado»."""
+        `solo_si_nuevo` (D36): si ya hay mensajes nuestros en el chat no escribe nada y devuelve «ya_hablado».
+        `user_id`: número interno de TikTok, si se sabe: el chat se abre con el enlace directo (auditoría 28 nov)."""
 
     def leer_bandeja(self) -> list[ChatEnLista]:
         """Lista de conversaciones (y solicitudes de mensajes), sin abrir ninguna (§17 D37)."""
@@ -83,7 +90,7 @@ class Pantallas(Protocol):
     def seguidores_nuevos(self) -> list[str]:
         """@usuarios del apartado «Seguidores» de las notificaciones, del más nuevo al más viejo (§17 D40)."""
 
-    def dm_ya_enviado(self, usuario: str) -> bool | None:
+    def dm_ya_enviado(self, usuario: str, user_id: str | None = None) -> bool | None:
         """Tras un corte en `dm_enviando`: ¿hay ya un mensaje nuestro en ese chat? None = no se puede comprobar."""
 
     def responder(self, reel_id: str, comentario_id: str, texto: str, simulado: bool) -> ResultadoRespuesta:

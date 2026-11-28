@@ -38,6 +38,12 @@ A_MANO = "dm_manual"
 PUBLICA_A_MANO = "publica_manual"  # botón «Comentar en público ahora» del Registro (27 nov)
 
 
+def id_tiktok(user_id: str | None) -> str | None:
+    """El número interno de TikTok de la persona, o None si aún no se sabe (fichas provisionales «u:usuario»).
+    Con él, el chat se abre con el enlace directo (auditoría 28 nov)."""
+    return user_id if user_id and user_id.isdigit() else None
+
+
 @dataclass(frozen=True)
 class Paso:
     trabajo: bool  # se avanzó algo (estado o acción)
@@ -213,7 +219,8 @@ class Ejecutor:
             # D36: si ya tiene el enlace en el chat, no se repite… salvo D49 (otro reel: se le escribe a propósito).
             # A quien nunca le llegó (27 nov) sí se le mira el chat: si ya tiene el enlace, no se repite.
             resultado = self.pantallas.enviar_dm(c["usuario"], texto, simulado=cfg["modo_prueba"],
-                                                 solo_si_nuevo=not otra_vez or c["resultado_contacto"] == NO_ENTREGADO)
+                                                 solo_si_nuevo=not otra_vez or c["resultado_contacto"] == NO_ENTREGADO,
+                                                 user_id=id_tiktok(c["user_id"]))
         except AvisoTikTok as aviso:
             return self._por_aviso(cid, aviso, ahora)
         except (textos.SinTextos, textos.SinLanding) as e:
@@ -227,6 +234,10 @@ class Ejecutor:
         if rechazado:
             resultado = "dudoso"
             self._apuntar_rechazo(c["usuario"], ahora)
+        aviso = resultado == "aviso"  # D65: aviso desconocido bajo el mensaje: «no llegó», con captura para soporte
+        if aviso:
+            resultado = "dudoso"
+            self._apuntar_aviso(cid, c["usuario"], ahora)
 
         self.freno.accion_ok()
         if resultado == "ya_hablado":  # D36: ya tenía mensajes nuestros (ManyChat, el equipo…): sin enlace otra vez
@@ -244,10 +255,12 @@ class Ejecutor:
             # persona queda en la etapa A, así que cuando escriba ella, el bot le manda el enlace en esa
             # conversación (si ya hubiera un mensaje nuestro en el chat, no se repite: D36).
             with db.junto(self.conn):
-                self._accion("dm", c, "dudoso", ahora, texto_id, seguidor=seguidor)
+                self._accion("dm", c, "aviso" if aviso else "dudoso", ahora, texto_id, seguidor=seguidor)
                 reglas.marcar_contactado(self.conn, c["user_id"], NO_ENTREGADO, ahora, c["reel_id"])
                 self._estado(cid, self._tras_cerrado(c), ahora, intentos=0,
-                             ultimo_error="TikTok no dejó enviar el mensaje privado: se le invita en público a escribir")
+                             ultimo_error=("TikTok puso un aviso desconocido bajo el mensaje privado (ver captura)"
+                                           if aviso else "TikTok no dejó enviar el mensaje privado")
+                             + ": se le invita en público a escribir")
             self.ritmo.hecho("dm", ahora)
             return Paso(True, comentario_id=cid, freno=self._si_empieza_pausa(ahora, rechazado))
 
@@ -262,6 +275,15 @@ class Ejecutor:
         with self.conn:
             self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('privado_rechazado', ?, ?)",
                               (f"TikTok no dejó pasar el privado a @{usuario} (código 7195)", iso(ahora)))
+
+    def _apuntar_aviso(self, cid: str | None, usuario: str, ahora: datetime) -> None:
+        """D65: el texto y la captura del aviso desconocido, para soporte. Con «<comentario>: …» el Registro del panel
+        enseña la captura junto a ese comentario."""
+        texto, captura = getattr(self.pantallas, "ultimo_aviso", None) or ("(sin texto)", None)
+        detalle = f"aviso desconocido bajo el privado a @{usuario}: «{texto}»"
+        with self.conn:
+            self.conn.execute("INSERT INTO eventos (tipo, detalle, captura, creado_en) VALUES ('aviso_chat', ?, ?, ?)",
+                              (f"{cid}: {detalle}" if cid else detalle, captura, iso(ahora)))
 
     def _si_empieza_pausa(self, ahora: datetime, rechazado: bool = False) -> Resultado | None:
         """Tras un privado que no llegó: si con él ya van NO_LLEGAN_SEGUIDOS, empieza la pausa de privados y se avisa."""
@@ -347,7 +369,7 @@ class Ejecutor:
     def _recuperar(self, c: sqlite3.Row, cfg: dict, ahora: datetime) -> Paso:
         """Corte en `dm_enviando`: si se ve el mensaje → dm_enviado; si no se puede asegurar → dudoso."""
         try:
-            visto = self.pantallas.dm_ya_enviado(c["usuario"])
+            visto = self.pantallas.dm_ya_enviado(c["usuario"], user_id=id_tiktok(c["user_id"]))
         except AvisoTikTok as aviso:
             return self._por_aviso(c["id"], aviso, ahora)
         except Exception as e:  # noqa: BLE001
@@ -537,7 +559,8 @@ class Ejecutor:
         self._envio_estado(e["id"], "enviando", ahora)  # ANTES de pulsar enviar (§6)
         try:
             resultado = self.pantallas.enviar_dm(k["usuario"], texto, simulado=cfg["modo_prueba"],
-                                                 solo_si_nuevo=tipo in ("bienvenida", "dm", A_MANO))  # D36: el enlace, una vez
+                                                 solo_si_nuevo=tipo in ("bienvenida", "dm", A_MANO),  # D36: el enlace, una vez
+                                                 user_id=id_tiktok(k["user_id"]))
         except AvisoTikTok as aviso:
             if getattr(aviso, "sin_enviar", False):
                 self._envio_estado(e["id"], "pendiente", ahora)
@@ -562,6 +585,9 @@ class Ejecutor:
 
         self.freno.accion_ok()
         if resultado == "bloqueado":  # TikTok contestó 7195: como «no llegó» (no cuenta para la pausa, D50/D51)
+            resultado = "dudoso"
+        if resultado == "aviso":  # D65: aviso desconocido bajo el mensaje: como «no llegó», con captura para soporte
+            self._apuntar_aviso(None, k["usuario"], ahora)
             resultado = "dudoso"
         if resultado in ("cerrado", "ya_hablado"):
             with db.junto(self.conn):

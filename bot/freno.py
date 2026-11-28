@@ -97,8 +97,25 @@ class Freno:
     # ------------------------------------------------------------ casos
 
     def aviso(self, clase: str, detalle: str, captura: str | None, ahora: datetime) -> Resultado:
-        """`clase`: demasiado_rapido | restringido | desconocido | captcha | verificacion | sesion_cerrada."""
+        """`clase`: demasiado_rapido | restringido | desconocido | captcha | verificacion | sesion_cerrada |
+        cuenta_empresa."""
         with self.conn:
+            if clase == "cuenta_empresa":
+                # Auditoría 28 nov: no es un aviso de ritmo (no baja el nivel ni cuenta para los 3 en 7 días). El bot
+                # no sabe escribir en el Centro para empresas: se para en vez de fallar mensaje tras mensaje.
+                self._evento("cuenta_empresa", detalle, captura, ahora)
+                self._poner_modo("parado_revision", None, "Parado: los mensajes de la cuenta van al Centro para empresas")
+                return Resultado("parado_revision", None, Alerta(
+                    "necesita_persona",
+                    r.asunto(r.TE_NECESITA, "Te necesita: la cuenta es de empresa y el bot no puede escribir mensajes"),
+                    "Al abrir un mensaje privado, TikTok llevó al bot al «Centro para empresas». Eso pasa con las "
+                    "cuentas de empresa: los mensajes privados se escriben ahí y el bot todavía no sabe hacerlo. "
+                    "Para no hacer nada a ciegas, el bot se paró.\n\n"
+                    "Qué tienes que hacer:\n"
+                    "1. Escribe a soporte: hay que adaptar el bot a este tipo de cuenta.\n"
+                    "2. No pulses «Reanudar» hasta que soporte te lo diga: el bot se volvería a parar en el primer "
+                    f"mensaje privado.{_con_captura(captura)}{r.tecnico(detalle)}", captura))
+
             if clase == "sesion_cerrada":
                 self._evento("sesion_cerrada", detalle, captura, ahora)
                 self._poner_modo("sesion_cerrada", None, "Sesión de TikTok cerrada: hay que iniciarla a mano")

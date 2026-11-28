@@ -89,8 +89,9 @@ def privados_en_pausa(conn: sqlite3.Connection, ahora: datetime) -> datetime | N
         candidatas.append(_fecha(rechazo[0]) + PAUSA_PRIVADOS)
     filas = conn.execute(
         "SELECT resultado, hecho_en FROM acciones WHERE tipo = 'dm' AND comentario_id IS NOT NULL "
-        "AND resultado IN ('ok', 'dudoso') ORDER BY id DESC LIMIT ?", (NO_LLEGAN_SEGUIDOS,)).fetchall()
-    if len(filas) == NO_LLEGAN_SEGUIDOS and all(f[0] == "dudoso" for f in filas):
+        "AND resultado IN ('ok', 'dudoso', 'aviso') ORDER BY id DESC LIMIT ?", (NO_LLEGAN_SEGUIDOS,)).fetchall()
+    # «aviso» (D65): debajo salió un aviso de TikTok que el bot no conoce; cuenta como «no llegó».
+    if len(filas) == NO_LLEGAN_SEGUIDOS and all(f[0] in ("dudoso", "aviso") for f in filas):
         candidatas.append(_fecha(filas[0][1]) + PAUSA_PRIVADOS)
     hasta = max(candidatas, default=None)
     return hasta if hasta and ahora < hasta else None
@@ -273,7 +274,7 @@ def reponer_simulados(conn: sqlite3.Connection, ahora: datetime) -> int:
     cola para recibir su mensaje real. Sin esto, la regla de «una vez por persona» lo saltaría para siempre.
     No toca a nadie que ya tenga alguna acción real (enviada o dudosa). Devuelve cuántos vuelven (comentarios y,
     desde la auditoría del 26 nov, también los enlaces y bienvenidas de la bandeja que solo salieron en simulado)."""
-    reales = "SELECT comentario_id FROM acciones WHERE resultado IN ('ok', 'dudoso') AND comentario_id IS NOT NULL"
+    reales = "SELECT comentario_id FROM acciones WHERE resultado IN ('ok', 'dudoso', 'aviso') AND comentario_id IS NOT NULL"
     filas = conn.execute(
         "SELECT DISTINCT c.id, c.user_id FROM acciones a JOIN comentarios c ON c.id = a.comentario_id "
         "WHERE a.resultado = 'simulado' AND a.tipo IN ('dm', 'respuesta', 'respuesta_alt') "

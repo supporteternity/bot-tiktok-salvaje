@@ -22,6 +22,7 @@ class Persona:
     usuario: str
     user_id: str
     nombre: str = ""
+    # aviso_tarde (D65): al enviar no sale nada raro, pero al reabrir el chat el mensaje tiene el aviso debajo.
     # abiertos | cerrados | no_entrega (sale el aviso en el mensaje) | sin_eco | bloqueado (TikTok contesta 7195) | se_pierde (sale en pantalla
     # pero TikTok no lo guarda: al volver a abrir el chat ya no está, como pasó de verdad el 25–26 nov)
     mensajes: str = "abiertos"
@@ -33,7 +34,9 @@ class Persona:
     # Chat que carga despacio: los mensajes ya guardados salen pasados estos ms (0 = enseguida)
     carga_lenta_ms: int = 0
     conv_abierta: str | None = None  # conversación que TikTok deja seleccionada (por defecto, la suya)
-    aviso_texto: str = "Este mensaje no se pudo enviar"  # texto del aviso rojo bajo el mensaje (mensajes="no_entrega")
+    # Texto del aviso rojo bajo el mensaje (mensajes="no_entrega" o "aviso_tarde"). Por defecto, uno de privacidad.
+    aviso_texto: str = "Cannot send messages due to this user's privacy settings"
+    directo_otra: str | None = None  # el enlace directo a su chat abre la conversación de esta otra persona
 
 
 @dataclass
@@ -56,6 +59,7 @@ class FalsoTikTok:
     studio_no_vacia: bool = False  # Studio no vacía el cuadro tras publicar (aunque TikTok diga que sí)
     publicado: int = 1_763_900_000  # createTime de los reels
     aviso: str | None = None  # texto de un aviso (toast) que aparece en todas las páginas
+    empresa: bool = False  # cuenta de empresa: los mensajes llevan al Centro para empresas (/business-suite)
     enviados: list[dict] = field(default_factory=list)
     publicados: list[dict] = field(default_factory=list)
     visitas: list[str] = field(default_factory=list)
@@ -103,8 +107,14 @@ class FalsoTikTok:
             ruta.fulfill(content_type="text/html", body=self._studio())
         elif camino == "/api/comment/list":
             ruta.fulfill(json=self._api_comentarios(q.get("aweme_id", ""), int(q.get("cursor", 0))))
+        elif camino == "/messages" and self.empresa:
+            # Cuenta de empresa: la página de mensajes lleva (desde el navegador, con un momento) al Centro para empresas.
+            ruta.fulfill(content_type="text/html", body=self._pagina(
+                "<script>setTimeout(() => location.replace('/business-suite/messages'), 300);</script>"))
+        elif camino.startswith("/business-suite"):
+            ruta.fulfill(content_type="text/html", body=self._pagina('<div id="centro-empresas">Centro para empresas</div>'))
         elif camino == "/messages":
-            ruta.fulfill(content_type="text/html", body=self._chat(q.get("u")))
+            ruta.fulfill(content_type="text/html", body=self._chat(q.get("u"), q.get("desde") == "perfil"))
         elif camino.startswith("/@") and "/video/" in camino:
             ruta.fulfill(content_type="text/html", body=self._reel(camino.rsplit("/", 1)[1]))
         elif camino.startswith("/@"):
@@ -138,20 +148,24 @@ class FalsoTikTok:
         cuerpo = (f'<div data-e2e="user-page"><h1 data-e2e="user-title">{p.usuario}</h1>'
                   f'<h2 data-e2e="user-subtitle">{p.nombre}</h2>'
                   f'<button data-e2e="follow-button">Seguir</button>'
-                  f'<a href="/messages?lang=es-419&u={p.user_id}"><button {E("message-button")[1:-1]}>Mensaje</button></a>'
+                  f'<a href="/messages?lang=es-419&u={p.user_id}&desde=perfil"><button {E("message-button")[1:-1]}>Mensaje</button></a>'
                   f'</div>')
         return self._pagina(cuerpo, detalle)
 
-    def _chat(self, user_id: str | None) -> str:
+    def _chat(self, user_id: str | None, desde_perfil: bool = False) -> str:
+        """`desde_perfil`: se llegó pulsando «Mensaje» en su perfil (la página aún trae sus datos). Por el enlace
+        directo (?u=…) la página llega sin datos de ningún perfil."""
         if user_id is None:
             lista = "".join(f'<div data-e2e="dm-new-conversation-item">{p.usuario}</div>' for p in self.personas.values())
             return self._pagina(f'<div data-e2e="dm-new-conversation-list">{lista}</div>')
         p = next(x for x in self.personas.values() if x.user_id == user_id)
+        if not desde_perfil and p.directo_otra:
+            p = self.personas[p.directo_otra]
         propio = (f'<div data-e2e="dm-new-chat-item"><a href="/@{self.cuenta}"><span data-e2e="chat-avatar"></span></a>'
                   '<div data-e2e="dm-new-message-text"><p>{texto}</p></div><div data-e2e="dm-warning">{aviso}</div></div>')
         previos = "".join(propio.format(texto=p.previos_texto, aviso="") for _ in range(p.previos))
         # Con «no_entrega» el aviso rojo sigue debajo del mensaje al volver a abrir el chat.
-        aviso_guardado = p.aviso_texto if p.mensajes == "no_entrega" else ""
+        aviso_guardado = p.aviso_texto if p.mensajes in ("no_entrega", "aviso_tarde") else ""
         previos += "".join(propio.format(texto=t.replace("<", "&lt;"), aviso=aviso_guardado) for t in p.guardados)
         lento = ""
         if p.carga_lenta_ms and previos:
@@ -194,7 +208,7 @@ if (editor) editor.addEventListener('keydown', async (e) => {
         quien = p.perfil_en_chat or p.usuario
         uid = p.user_id if quien == p.usuario else f"id-{quien}"
         detalle = {"statusCode": 0, "userInfo": {"user": {"id": uid, "uniqueId": quien}}}
-        return self._pagina(cuerpo, detalle)
+        return self._pagina(cuerpo, detalle if desde_perfil else None)
 
     def _api_comentarios(self, reel_id: str, cursor: int, tam: int = 20) -> dict:
         lista = self.reels.get(reel_id, [])

@@ -165,3 +165,9 @@ def test_captcha_real_de_puzle_en_la_pagina_del_video():
 def test_studio_comentarios_real_no_da_aviso():
     assert vigia.analizar(html("studio_comentarios"), "https://www.tiktok.com/tiktokstudio/comment",
                           cuenta="cuentaprueba") is None
+
+
+def test_centro_para_empresas_es_cuenta_empresa():
+    """D65: con una cuenta de empresa, TikTok lleva los mensajes al Centro para empresas: el vigía para."""
+    clase, _ = vigia.analizar("<html></html>", "https://www.tiktok.com/business-suite/messages?from=dm")
+    assert clase == "cuenta_empresa"

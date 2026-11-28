@@ -47,6 +47,17 @@ URL_MENSAJES = f"{URL_BASE}/messages"
 URL_EN_BLANCO = "about:blank"
 
 
+def url_chat(user_id: str) -> str:
+    """Chat con una persona por su número interno de TikTok, sin pasar por su perfil (auditoría 28 nov: idea del
+    repositorio 11AnJo/tiktok_dm). POR CALIBRAR con TikTok real; si no abre su chat, el bot vuelve al perfil."""
+    return f"{URL_MENSAJES}?u={user_id}"
+
+
+# Con una cuenta de empresa, TikTok lleva los mensajes privados al «Centro para empresas» (auditoría 28 nov,
+# issue #2 de 11AnJo/tiktok_dm). POR CALIBRAR: no se ha visto con una cuenta real.
+RUTA_CENTRO_EMPRESAS = "/business-suite"
+
+
 def url_perfil(usuario: str) -> str:
     return f"{URL_BASE}/@{usuario.strip().lstrip('@')}"
 
@@ -211,8 +222,8 @@ AVISOS: dict[str, tuple[str, ...]] = {
 # POR CALIBRAR: aviso rojo bajo NUESTRO mensaje en el chat (`chat_aviso_mensaje`, dm-warning). El vigía no lo lee
 # (está dentro de la lista del chat). Textos en inglés del repositorio 11AnJo/tiktok_dm (auditoría 28 nov); los de
 # español son suposiciones. Se busca en minúsculas y con el apóstrofo recto. Se mira en este orden; lo que no
-# encaja en ninguno sigue como hasta ahora: «cerrado» (privacidad, solo amigos, límite con esa persona, cuenta
-# suspendida…).
+# encaja en ninguno es «desconocido» (auditoría 28 nov, D65): captura, cuenta como «no llegó» y, si se repite,
+# pausa de privados. Antes se trataba como «cerrado» sin más.
 AVISOS_CHAT: dict[str, tuple[str, ...]] = {
     # → freno «demasiado_rapido» (vigía/freno)
     "demasiado_rapido": (
@@ -225,5 +236,13 @@ AVISOS_CHAT: dict[str, tuple[str, ...]] = {
     # → «bloqueado» (como el 7195): TikTok rechazó ese mensaje
     "rechazado": (
         "this message violated", "este mensaje infringe", "este mensaje incumple", "este mensaje viola",
+    ),
+    # → «cerrado»: es la OTRA persona la que no puede recibir (privacidad, solo amigos, cuenta suspendida, límite).
+    # Textos en inglés del repositorio 11AnJo/tiktok_dm; en español, supuestos (POR CALIBRAR).
+    "cerrado": (
+        "privacy settings", "receiver's settings", "receiver's permission", "only friends", "has been suspended",
+        "can't send or receive messages", "limit reached",
+        "privacidad", "configuración del receptor", "configuracion del receptor", "solo los amigos", "solo amigos",
+        "ha sido suspendida", "fue suspendida", "no puede enviar ni recibir", "límite de mensajes", "limite de mensajes",
     ),
 }

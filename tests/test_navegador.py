@@ -109,3 +109,28 @@ def test_ventana_de_sesion_con_pid_viejo_cuenta_como_cerrada(datos):
     navegador.archivo_pid().write_text(str(os.getpid()))
     assert navegador.ventana_sesion_abierta() is True
     navegador.archivo_pid().unlink()
+
+
+def test_chrome_del_bot_sin_sonido():
+    """D65: al abrir un vídeo (fijar el comentario) no debe sonar nada en la computadora del cliente."""
+    assert "--mute-audio" in navegador.ARGS_CHROME
+
+
+def test_borra_las_capturas_de_mas_de_30_dias(datos):
+    import os
+    from datetime import datetime, timedelta
+
+    carpeta = datos / "capturas"
+    carpeta.mkdir(parents=True)
+    ahora = datetime(2026, 11, 28, 12, 0)
+    for nombre, dias in [("vieja.png", 31), ("vieja.html", 31), ("nueva.png", 29), ("otra-cosa.txt", 90)]:
+        ruta = carpeta / nombre
+        ruta.write_text("x")
+        t = (ahora - timedelta(days=dias)).timestamp()
+        os.utime(ruta, (t, t))
+    assert navegador.limpiar_capturas(ahora) == 2
+    assert sorted(a.name for a in carpeta.iterdir()) == ["nueva.png", "otra-cosa.txt"]
+
+
+def test_sin_carpeta_de_capturas_no_falla(datos):
+    assert navegador.limpiar_capturas() == 0

@@ -1,6 +1,12 @@
 """Chat (PLAN-OFICIAL §9 P4, tarea D2): abrir el chat desde el perfil, escribir a ritmo humano, enviar y
 VERIFICAR que el mensaje aparece como nuestro. En modo de prueba se escribe y se borra: nunca se envía.
 
+Auditoría 28 nov (ideas del repositorio 11AnJo/tiktok_dm):
+- Enlace directo al chat (`url_chat`) cuando se sabe el número interno de la persona y su perfil no está ya
+  abierto: una página menos. Solo se escribe si se confirma que el chat es el suyo; si no, se vuelve al perfil.
+  Tras FALLOS_ATAJO fallos seguidos se deja de usar hasta que se reabre el bot.
+- Cuenta de empresa: si TikTok lleva al «Centro para empresas», el bot para y avisa (AvisoTikTok cuenta_empresa).
+
 Cómo se sabe que un mensaje es nuestro (visto en fixtures reales): el avatar de cada mensaje enlaza al
 perfil de quien lo envió (`a[href="/@cuenta"]`).
 """
@@ -9,14 +15,19 @@ from __future__ import annotations
 
 import logging
 import re
+import time
+from dataclasses import dataclass
+from urllib.parse import urlparse
 
 from bot.pantallas import AvisoTikTok, ErrorPantalla, ResultadoEnvio
 from bot.pantallas import perfil as pantalla_perfil
 from bot.pantallas.comun import Contexto, escrito_bien, normalizar, teclear, vaciar
-from bot.selectores import AVISOS_CHAT, sel, url_perfil
+from bot.selectores import AVISOS_CHAT, RUTA_CENTRO_EMPRESAS, sel, url_chat, url_perfil
 
 log = logging.getLogger("bot.pantallas.chat")
 
+FALLOS_ATAJO = 3  # fallos seguidos del enlace directo al chat antes de dejar de usarlo
+PASO_ESPERA_MS = 250  # cada cuánto se mira, mientras se espera el chat, si TikTok llevó al Centro para empresas
 PREFIJO_VERIFICAR = 30  # caracteres del principio del texto que tienen que verse en el mensaje enviado
 # Un enlace en un mensaje: «https://…», «www.…» o un dominio suelto («academia.com/clase»).
 _ENLACE = re.compile(r"https?://|www\.|\b[\w-]+\.(?:com|net|org|io|co|mx|us|app|link|ly|me|info|site|online|page)\b", re.I)
@@ -59,18 +70,78 @@ class _OidoRechazo:
         return False
 
 
+@dataclass
+class Atajo:
+    """¿Funciona el enlace directo al chat? Lo comparten todas las pantallas mientras el bot está abierto.
+    Con FALLOS_ATAJO fallos seguidos se deja de usar (vuelve a probarse al reabrir el bot)."""
+
+    fallos: int = 0
+
+    def usable(self) -> bool:
+        return self.fallos < FALLOS_ATAJO
+
+    def acierto(self) -> None:
+        self.fallos = 0
+
+    def fallo(self, usuario: str, motivo: str) -> None:
+        self.fallos += 1
+        log.info("Enlace directo al chat con @%s: %s; se abre desde su perfil", usuario, motivo)
+        if self.fallos == FALLOS_ATAJO:
+            log.warning("El enlace directo al chat falló %d veces seguidas: hasta reabrir el bot, los chats se abren "
+                        "desde el perfil", FALLOS_ATAJO)
+
+
+def _si_centro_empresas(ctx: Contexto, usuario: str) -> None:
+    """Cuenta de empresa: TikTok lleva los mensajes al Centro para empresas y el bot no sabe escribir ahí → para.
+    (El vigía también lo mira tras cada paso; aquí se mira además MIENTRAS se espera el chat.)"""
+    if not urlparse(ctx.pagina.url).path.startswith(RUTA_CENTRO_EMPRESAS):
+        return
+    captura = None
+    try:
+        captura = str(ctx.nav.captura("centro-empresas")[0])
+    except Exception as e:  # noqa: BLE001 — sin captura también hay que parar
+        log.warning("No se pudo guardar la captura: %s", e)
+    raise AvisoTikTok("cuenta_empresa", f"Al abrir el chat con @{usuario}, TikTok llevó a {ctx.pagina.url}", captura)
+
+
+def _esperar(ctx: Contexto, usuario: str, loc, ms: int) -> bool:
+    """Como `ctx.aparece`, pero si mientras tanto TikTok lleva al Centro para empresas, para enseguida."""
+    fin = time.monotonic() + ms / 1000
+    while True:
+        _si_centro_empresas(ctx, usuario)
+        if ctx.aparece(loc, PASO_ESPERA_MS):
+            return True
+        if time.monotonic() >= fin:
+            _si_centro_empresas(ctx, usuario)
+            return False
+
+
+def _cabeceras(ctx: Contexto, usuario: str):
+    """(la suya, vacía «@», con cualquier nombre)."""
+    todas = ctx.loc(sel("chat_usuario"))
+    return (todas.filter(has_text=re.compile(rf"^\s*@{re.escape(usuario)}\s*$", re.I)),
+            todas.filter(has_text=re.compile(r"^\s*@\s*$")),  # conversación nueva: TikTok la deja vacía (25 nov)
+            todas.filter(has_text=re.compile(r"@\S")))
+
+
 def _con_enlace(propios) -> bool:
     """¿Alguno de nuestros mensajes del chat lleva un enlace? (D36 afinada, 26 nov)."""
     textos = propios.locator(sel("chat_mensaje_texto").css).all_inner_texts()
     return any(_ENLACE.search(t) for t in textos)
 
 
-def abrir(ctx: Contexto, usuario: str, solo_mirar: bool = False) -> bool:
-    """Abre el chat con la persona pulsando «Mensaje» en su perfil.
+def abrir(ctx: Contexto, usuario: str, solo_mirar: bool = False, user_id: str | None = None) -> bool:
+    """Abre el chat con la persona: con el enlace directo si se sabe su número interno (`user_id`) y su perfil no
+    está ya abierto; si no (o si no se puede confirmar que es su chat), pulsando «Mensaje» en su perfil.
     True = se puede escribir (hay editor); False = mensajes cerrados. ErrorPantalla si no carga.
     `solo_mirar`: para comprobar un envío (no se escribe nada), con la cabecera vacía basta con que la página
     traiga el perfil de esa persona aunque el chat ya tenga mensajes (los nuestros, recién enviados)."""
     usuario = usuario.strip().lstrip("@")
+    if _atajo_usable(ctx, user_id) and not pantalla_perfil.en_perfil(ctx, usuario):
+        if _abrir_directo(ctx, usuario, user_id):
+            ctx.atajo.acierto()
+            return _editor_o_cerrado(ctx, usuario)
+
     if not pantalla_perfil.en_perfil(ctx, usuario):
         ctx.ir(url_perfil(usuario))
 
@@ -81,22 +152,55 @@ def abrir(ctx: Contexto, usuario: str, solo_mirar: bool = False) -> bool:
     boton.first.click()
     ctx.revisar()
 
-    cabecera = ctx.loc(sel("chat_usuario")).filter(has_text=re.compile(rf"^\s*@{re.escape(usuario)}\s*$", re.I))
-    # Conversación nueva (nunca habíais hablado): TikTok deja la cabecera vacía («@», visto el 25 nov).
-    vacia = ctx.loc(sel("chat_usuario")).filter(has_text=re.compile(r"^\s*@\s*$"))
-    if not ctx.aparece(cabecera.or_(vacia), ctx.carga_ms):
+    cabecera, vacia, llena = _cabeceras(ctx, usuario)
+    if not _esperar(ctx, usuario, cabecera.or_(vacia), ctx.carga_ms):
         ctx.revisar()
         raise ctx.error(f"No se abrió el chat con @{usuario}")
     if not cabecera.count():
         # Puede ser que aún esté cargando: se da un margen a que salga el nombre.
-        llena = ctx.loc(sel("chat_usuario")).filter(has_text=re.compile(r"@\S"))
         if ctx.aparece(llena, 3_000) and not cabecera.count():
             ctx.revisar()
             raise ctx.error(f"Se abrió el chat de otra persona en lugar del de @{usuario}")
         if not cabecera.count() and not _chat_nuevo_con(ctx, usuario, solo_mirar):
             ctx.revisar()
             raise ctx.error(f"No se pudo confirmar que el chat abierto es el de @{usuario}")
+    return _editor_o_cerrado(ctx, usuario)
 
+
+def _atajo_usable(ctx: Contexto, user_id: str | None) -> bool:
+    """Hay número interno de TikTok (solo cifras; «u:usuario» es una ficha provisional) y el enlace directo no
+    se ha dado por roto."""
+    return bool(user_id and user_id.isdigit() and ctx.atajo is not None and ctx.atajo.usable())
+
+
+def _abrir_directo(ctx: Contexto, usuario: str, user_id: str) -> bool:
+    """Enlace directo al chat. True solo si se confirma que el chat abierto es el de esa persona: su @ en la
+    cabecera o, con la cabecera vacía, la conversación seleccionada lleva su número. Si no, False (se apunta el
+    fallo y se va por el perfil): aquí nunca se escribe en un chat sin confirmar."""
+    try:
+        ctx.ir(url_chat(user_id))
+        cabecera, vacia, llena = _cabeceras(ctx, usuario)
+        # Se espera a CUALQUIER cabecera (también la de otra persona): así un chat equivocado se ve enseguida y no
+        # al cabo de `carga_ms`. Luego se da un margen a que salga su @ (la vacía «@» puede rellenarse).
+        if not _esperar(ctx, usuario, llena.or_(vacia), ctx.carga_ms):
+            motivo = "no se abrió ningún chat"
+        elif cabecera.count() or ctx.aparece(cabecera, 3_000):
+            return True
+        elif llena.count():
+            motivo = "se abrió el chat de otra persona"
+        elif _conversacion_abierta_es_de(ctx, user_id):
+            return True
+        else:
+            motivo = "no se pudo confirmar que el chat abierto es el suyo"
+    except AvisoTikTok:
+        raise
+    except Exception as e:  # noqa: BLE001 — página que no carga, etc.: se prueba por el perfil
+        motivo = f"falló ({e})"
+    ctx.atajo.fallo(usuario, motivo)
+    return False
+
+
+def _editor_o_cerrado(ctx: Contexto, usuario: str) -> bool:
     editor, cerrado = ctx.loc(sel("chat_editor")), ctx.loc(sel("chat_cerrado"))
     if not ctx.aparece(editor.or_(cerrado)):
         ctx.revisar()
@@ -135,12 +239,13 @@ def _propios(ctx: Contexto):
     return ctx.loc(sel("chat_mensaje_propio"), cuenta=ctx.cuenta)
 
 
-def enviar(ctx: Contexto, usuario: str, texto: str, simulado: bool, solo_si_nuevo: bool = False) -> ResultadoEnvio:
+def enviar(ctx: Contexto, usuario: str, texto: str, simulado: bool, solo_si_nuevo: bool = False,
+           user_id: str | None = None) -> ResultadoEnvio:
     """`solo_si_nuevo` (D36): si en el chat ya hay un mensaje nuestro CON ENLACE (ya tiene la info), no se escribe
     nada → «ya_hablado». Un saludo nuestro sin enlace (p. ej. alguien del equipo escribió «hola» a mano) no cuenta:
     se le manda el enlace igual (visto en la prueba real del 26 nov)."""
     try:
-        return _enviar(ctx, usuario, texto, simulado, solo_si_nuevo)
+        return _enviar(ctx, usuario, texto, simulado, solo_si_nuevo, user_id)
     except (ErrorPantalla, AvisoTikTok) as e:
         if not getattr(e, "tras_enviar", False):
             e.sin_enviar = True  # falló antes de pulsar enviar: seguro que no salió nada (se puede reintentar)
@@ -151,8 +256,9 @@ def enviar(ctx: Contexto, usuario: str, texto: str, simulado: bool, solo_si_nuev
         raise err from e
 
 
-def _enviar(ctx: Contexto, usuario: str, texto: str, simulado: bool, solo_si_nuevo: bool = False) -> ResultadoEnvio:
-    if not abrir(ctx, usuario):
+def _enviar(ctx: Contexto, usuario: str, texto: str, simulado: bool, solo_si_nuevo: bool = False,
+            user_id: str | None = None) -> ResultadoEnvio:
+    if not abrir(ctx, usuario, user_id=user_id):
         return "cerrado"
 
     propios = _propios(ctx)
@@ -201,7 +307,7 @@ def _enviar(ctx: Contexto, usuario: str, texto: str, simulado: bool, solo_si_nue
             return "bloqueado"
         if resultado != "enviado":
             return resultado
-        guardado = _guardado(ctx, usuario, texto)
+        resultado = _guardado(ctx, usuario, texto, user_id)
     except (ErrorPantalla, AvisoTikTok) as e:
         e.tras_enviar = True
         raise
@@ -209,32 +315,36 @@ def _enviar(ctx: Contexto, usuario: str, texto: str, simulado: bool, solo_si_nue
         err = ErrorPantalla(f"Fallo al comprobar el envío a @{usuario}: {e}")
         err.tras_enviar = True
         raise err from e
-    if not guardado:
+    if resultado == "dudoso":
         # Salió en pantalla pero al reabrir el chat no se ve: TikTok no lo guardó (visto el 26 nov: lo rechaza con
         # «no se envió para proteger nuestra comunidad» a algunos desconocidos). Nunca se reenvía (D46); el
         # ejecutor le contesta en público para que escriba (D47).
         log.warning("El mensaje a @%s salió en pantalla pero TikTok no lo guardó: se le invitará en público a escribir",
                     usuario)
-        return "dudoso"
-    return "enviado"
+    return resultado
 
 
-def _guardado(ctx: Contexto, usuario: str, texto: str) -> bool:
+def _guardado(ctx: Contexto, usuario: str, texto: str, user_id: str | None = None) -> ResultadoEnvio:
     """Casos reales del 25–26 nov: TikTok enseña el mensaje nada más enviarlo, pero a veces no lo guarda y
     no le llega a la persona. Para saberlo se le da un momento, se vuelve a abrir el chat desde cero y se
-    busca el mensaje entre los nuestros (la espera la hace `_enviar`). False = no se vio (no prueba que no llegara: el chat puede ir lento)."""
+    busca el mensaje entre los nuestros (la espera la hace `_enviar`). «dudoso» = no se vio (no prueba que no
+    llegara: el chat puede ir lento). Si se ve, se mira también si ahora tiene aviso rojo debajo (D65: a veces sale
+    pasados unos segundos, ya fuera de `_verificar`)."""
     ctx.revisar()  # el momento para que TikTok lo guarde ya pasó en `_enviar` (escuchando su respuesta)
-    ctx.ir(url_perfil(usuario))  # recarga de verdad: lo que salga ahora viene de TikTok, no de la pantalla
-    abrir(ctx, usuario, solo_mirar=True)
+    # Recarga de verdad (por el enlace directo o por el perfil): lo que salga ahora viene de TikTok, no de la pantalla.
+    if not _atajo_usable(ctx, user_id):
+        ctx.ir(url_perfil(usuario))
+    abrir(ctx, usuario, solo_mirar=True, user_id=user_id)
     propios = _propios(ctx)
     if not ctx.aparece(propios, ctx.verificar_ms):
-        return False
+        return "dudoso"
     buscado = normalizar(texto)[:PREFIJO_VERIFICAR]
     for i in range(propios.count() - 1, -1, -1):
-        caja = propios.nth(i).locator(sel("chat_mensaje_texto").css)
+        mensaje = propios.nth(i)
+        caja = mensaje.locator(sel("chat_mensaje_texto").css)
         if caja.count() and normalizar(caja.first.inner_text()).startswith(buscado):
-            return True
-    return False
+            return _por_aviso(ctx, usuario, mensaje) or "enviado"
+    return "dudoso"
 
 
 def _verificar(ctx: Contexto, usuario: str, texto: str, propios, antes: int) -> ResultadoEnvio:
@@ -251,23 +361,38 @@ def _verificar(ctx: Contexto, usuario: str, texto: str, propios, antes: int) -> 
         log.warning("El último mensaje propio a @%s no coincide con el enviado", usuario)
         return "dudoso"
 
-    texto_aviso = _aviso_de(nuevo)
-    if texto_aviso:
-        clase = clasificar_aviso(texto_aviso)
-        if clase in ("demasiado_rapido", "restringido"):
-            # Es un aviso sobre NUESTRA cuenta: se frena como con los avisos del vigía (auditoría 28 nov).
-            captura = None
-            try:
-                captura = str(ctx.nav.captura(f"aviso-chat-{clase}")[0])
-            except Exception as e:  # noqa: BLE001 — sin captura también hay que frenar
-                log.warning("No se pudo guardar la captura del aviso: %s", e)
-            raise AvisoTikTok(clase, f"Aviso de TikTok bajo el mensaje a @{usuario}: «{texto_aviso}»", captura)
-        if clase == "rechazado":
-            log.warning("TikTok rechazó el mensaje a @%s: %s", usuario, texto_aviso)
-            return "bloqueado"
-        log.info("Mensaje a @%s no entregado: %s", usuario, texto_aviso)
-        return "cerrado"
-    return "enviado"
+    return _por_aviso(ctx, usuario, nuevo) or "enviado"
+
+
+def _captura(ctx: Contexto, nombre: str) -> str | None:
+    try:
+        return str(ctx.nav.captura(nombre)[0])
+    except Exception as e:  # noqa: BLE001 — sin captura también hay que seguir
+        log.warning("No se pudo guardar la captura del aviso: %s", e)
+        return None
+
+
+def _por_aviso(ctx: Contexto, usuario: str, mensaje) -> ResultadoEnvio | None:
+    """Qué significa el aviso rojo bajo NUESTRO mensaje (None = no hay aviso: le llegó)."""
+    texto_aviso = _aviso_de(mensaje)
+    if not texto_aviso:
+        return None
+    clase = clasificar_aviso(texto_aviso)
+    if clase in ("demasiado_rapido", "restringido"):
+        # Es un aviso sobre NUESTRA cuenta: se frena como con los avisos del vigía (auditoría 28 nov).
+        raise AvisoTikTok(clase, f"Aviso de TikTok bajo el mensaje a @{usuario}: «{texto_aviso}»",
+                          _captura(ctx, f"aviso-chat-{clase}"))
+    if clase == "rechazado":
+        log.warning("TikTok rechazó el mensaje a @%s: %s", usuario, texto_aviso)
+        return "bloqueado"
+    if clase == "desconocido":
+        # D65: un aviso que el bot no conoce. Puede ser de la otra persona o de NUESTRA cuenta con otras palabras:
+        # captura para soporte y cuenta como «no llegó» (con varios seguidos, pausa de privados).
+        log.warning("Aviso desconocido bajo el mensaje a @%s: %s", usuario, texto_aviso)
+        ctx.ultimo_aviso = (texto_aviso, _captura(ctx, "aviso-chat-desconocido"))
+        return "aviso"
+    log.info("Mensaje a @%s no entregado: %s", usuario, texto_aviso)
+    return "cerrado"
 
 
 def _aviso_de(mensaje) -> str:
@@ -277,19 +402,19 @@ def _aviso_de(mensaje) -> str:
 
 
 def clasificar_aviso(texto: str) -> str:
-    """demasiado_rapido | restringido | rechazado | cerrado (ver AVISOS_CHAT en selectores.py)."""
+    """demasiado_rapido | restringido | rechazado | cerrado | desconocido (ver AVISOS_CHAT en selectores.py)."""
     buscado = normalizar(texto).casefold().replace("’", "'")
     for clase, frases in AVISOS_CHAT.items():
         if any(frase in buscado for frase in frases):
             return clase
-    return "cerrado"
+    return "desconocido"
 
 
-def ya_enviado(ctx: Contexto, usuario: str) -> bool | None:
+def ya_enviado(ctx: Contexto, usuario: str, user_id: str | None = None) -> bool | None:
     """Tras un corte en `dm_enviando`: ¿hay ya un mensaje nuestro en el chat? None = no se puede comprobar.
     (False y None acaban igual en el ejecutor, en `dudoso`: nunca se reenvía a ciegas.)"""
     try:
-        if not abrir(ctx, usuario):
+        if not abrir(ctx, usuario, user_id=user_id):
             return None
     except AvisoTikTok:
         raise

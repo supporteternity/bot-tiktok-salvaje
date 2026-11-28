@@ -45,6 +45,8 @@ def falso():
         "infringe": Persona("infringe", "904", mensajes="no_entrega",
                             aviso_texto="This message violated our Community Guidelines. We restrict certain content "
                                         "and actions to protect our community. If you believe this was a mistake, tap"),
+        # Enlace directo al chat (auditoría 28 nov): abre la conversación de OTRA persona (ana) → se vuelve al perfil.
+        "directo_raro": Persona("directo_raro", "906", previos=1, directo_otra="ana"),
         "limite": Persona("limite", "905", mensajes="no_entrega",
                           aviso_texto="Chat messages limit reached. You will not be able to send messages to this user."),
     })
@@ -361,3 +363,165 @@ def test_cabecera_vacia_y_seleccionada_la_conversacion_de_otra_persona_no_se_esc
     with pytest.raises(ErrorPantalla):
         tt.enviar_dm("otra_abierta", "Hola, aquí la info https://academia.com", simulado=False, solo_si_nuevo=True)
     assert falso.enviados == []
+
+
+# ------------------------------------------------------------------ enlace directo al chat (auditoría 28 nov)
+
+
+def _directos(falso, user_id):
+    """Visitas al chat por el enlace directo (sin pasar por el botón «Mensaje» del perfil)."""
+    return [u for u in falso.visitas if f"u={user_id}" in u and "desde=perfil" not in u]
+
+
+def _perfiles(falso, usuario):
+    return [u for u in falso.visitas if u.split("?")[0].rstrip("/").endswith(f"/@{usuario}")]
+
+
+def test_la_comprobacion_tras_enviar_va_por_el_enlace_directo(tt, falso):
+    """Como el ejecutor: abre el perfil (¿existe?, ¿te sigue?…) y escribe pulsando «Mensaje» ahí mismo. Con su número
+    interno, el chat se reabre para comprobar el envío sin volver a cargar el perfil: una página menos."""
+    tt.abrir_perfil("ana")
+    assert tt.enviar_dm("ana", "Hola Ana", simulado=False, user_id="111") == "enviado"
+    assert len(_perfiles(falso, "ana")) == 1  # antes: 2 (abrir + reabrir para comprobar)
+    assert len(_directos(falso, "111")) == 1
+
+
+def test_sin_numero_interno_sigue_por_el_perfil(tt, falso):
+    for user_id in (None, "u:ana"):  # «u:…» = aún no se sabe su número interno
+        assert tt.enviar_dm("ana", "Hola Ana", simulado=False, user_id=user_id) == "enviado"
+    assert _directos(falso, "111") == []
+
+
+def test_tras_un_corte_se_comprueba_por_el_enlace_directo(tt, falso):
+    assert tt.dm_ya_enviado("vieja", user_id="555") is True
+    assert _perfiles(falso, "vieja") == [] and len(_directos(falso, "555")) == 1
+
+
+def test_mensaje_posterior_por_el_enlace_directo(tt, falso):
+    """Bienvenida, seguimiento… (el perfil no está abierto): se escribe sin pasar por el perfil."""
+    assert tt.enviar_dm("vieja", "¿Pudiste ver la clase?", simulado=False, user_id="555") == "enviado"
+    assert _perfiles(falso, "vieja") == []
+    assert falso.personas["vieja"].guardados == ["¿Pudiste ver la clase?"]
+
+
+def test_enlace_directo_a_quien_nunca_habias_escrito(tt, falso):
+    """Cabecera vacía y sin datos del perfil en la página: vale si la conversación seleccionada lleva su número."""
+    assert tt.enviar_dm("nueva", "Hola", simulado=False, user_id="666") == "enviado"
+    assert _perfiles(falso, "nueva") == []
+
+
+def test_enlace_directo_que_abre_otro_chat_vuelve_al_perfil_y_no_escribe_en_el_equivocado(tt, falso):
+    assert tt.enviar_dm("directo_raro", "Hola", simulado=False, user_id="906") == "enviado"
+    assert len(_perfiles(falso, "directo_raro")) >= 1
+    assert falso.personas["directo_raro"].guardados == ["Hola"] and falso.personas["ana"].guardados == []
+
+
+def test_enlace_directo_con_cabecera_vacia_y_otra_conversacion_vuelve_al_perfil(tt, falso):
+    falso.personas["nueva"].previos = 1
+    falso.personas["nueva"].conv_abierta = "ana"
+    with pytest.raises(ErrorPantalla) as e:  # por el perfil tampoco se puede confirmar: no se escribe
+        tt.enviar_dm("nueva", "Hola", simulado=False, user_id="666")
+    assert e.value.sin_enviar is True and falso.enviados == []
+    assert len(_directos(falso, "666")) == 1 and len(_perfiles(falso, "nueva")) == 1
+
+
+def test_si_el_enlace_directo_falla_3_veces_seguidas_se_deja_de_usar(tt, falso):
+    for _ in range(5):
+        assert tt.dm_ya_enviado("directo_raro", user_id="906") is True
+    assert len(_directos(falso, "906")) == 3
+
+
+def test_un_acierto_reinicia_la_cuenta_de_fallos(tt, falso):
+    for _ in range(2):
+        tt.dm_ya_enviado("directo_raro", user_id="906")
+    tt.dm_ya_enviado("vieja", user_id="555")
+    for _ in range(2):
+        tt.dm_ya_enviado("directo_raro", user_id="906")
+    assert len(_directos(falso, "906")) == 4
+
+
+# ------------------------------------------------------------------ cuenta de empresa (auditoría 28 nov)
+
+
+def test_cuenta_de_empresa_para_sin_escribir(tt, falso):
+    """Con cuenta de empresa, TikTok lleva los mensajes al «Centro para empresas». El bot no sabe escribir ahí:
+    para y avisa (no se queda dando vueltas ni lo cuenta como un fallo cualquiera)."""
+    falso.empresa = True
+    with pytest.raises(AvisoTikTok) as e:
+        tt.enviar_dm("ana", "Hola", simulado=False)
+    assert e.value.clase == "cuenta_empresa" and e.value.sin_enviar is True
+    assert falso.enviados == []
+
+
+def test_cuenta_de_empresa_tambien_por_el_enlace_directo(tt, falso):
+    falso.empresa = True
+    with pytest.raises(AvisoTikTok) as e:
+        tt.dm_ya_enviado("vieja", user_id="555")
+    assert e.value.clase == "cuenta_empresa"
+
+
+# ------------------------------------------------------------------ D65: avisos desconocidos y avisos que salen tarde
+
+
+def test_aviso_desconocido_bajo_el_mensaje_cuenta_como_no_llego_con_captura(tt, falso):
+    falso.personas["noentrega"].aviso_texto = "Algo que TikTok nunca había dicho"
+    assert tt.enviar_dm("noentrega", "Hola", simulado=False) == "aviso"
+    texto, captura = tt.ultimo_aviso
+    assert texto == "Algo que TikTok nunca había dicho" and Path(captura).is_file()
+
+
+def test_tras_un_envio_normal_no_queda_aviso_apuntado(tt, falso):
+    falso.personas["noentrega"].aviso_texto = "Algo que TikTok nunca había dicho"
+    tt.enviar_dm("noentrega", "Hola", simulado=False)
+    assert tt.enviar_dm("ana", "Hola Ana", simulado=False) == "enviado"
+    assert tt.ultimo_aviso is None
+
+
+@pytest.mark.parametrize("texto", [
+    "Cannot send messages due to this user's privacy settings",
+    "Only friends can send messages to each other",
+    "The message couldn’t be sent due to receiver’s settings. We will resend the message once they update their permission.",
+    "The account you are trying to contact has been suspended and may not be able to receive your message.",
+    "This account can’t send or receive messages due to multiple Community Guidelines violations.",
+    "No se puede enviar el mensaje debido a la configuración de privacidad de este usuario",
+])
+def test_avisos_conocidos_de_la_otra_persona_siguen_como_cerrado(texto):
+    from bot.pantallas import chat
+    assert chat.clasificar_aviso(texto) == "cerrado"
+
+
+def test_aviso_que_sale_al_reabrir_el_chat_tambien_se_mira(tt, falso):
+    """Antes, al reabrir el chat para confirmar, bastaba con ver el texto: se daba por enviado aunque tuviera aviso."""
+    falso.personas["ana"].mensajes = "aviso_tarde"
+    assert tt.enviar_dm("ana", "Hola Ana", simulado=False) == "cerrado"
+
+
+def test_aviso_de_ritmo_al_reabrir_el_chat_frena(tt, falso):
+    falso.personas["ana"].mensajes = "aviso_tarde"
+    falso.personas["ana"].aviso_texto = "You are sending messages too fast. Take a rest."
+    with pytest.raises(AvisoTikTok) as e:
+        tt.enviar_dm("ana", "Hola Ana", simulado=False)
+    assert e.value.clase == "demasiado_rapido" and getattr(e.value, "tras_enviar", False) is True
+
+
+def test_aviso_desconocido_al_reabrir_el_chat(tt, falso):
+    falso.personas["ana"].mensajes = "aviso_tarde"
+    falso.personas["ana"].aviso_texto = "Texto nuevo de TikTok"
+    assert tt.enviar_dm("ana", "Hola Ana", simulado=False) == "aviso"
+
+
+# ------------------------------------------------------------------ D65: cuenta de empresa en todas las pantallas
+
+
+def test_cuenta_de_empresa_al_leer_la_bandeja(tt, falso):
+    falso.empresa = True
+    with pytest.raises(AvisoTikTok) as e:
+        tt.leer_bandeja()
+    assert e.value.clase == "cuenta_empresa"
+
+
+def test_cuenta_de_empresa_en_la_revision_diaria(tt, falso):
+    falso.empresa = True
+    with pytest.raises(AvisoTikTok) as e:
+        tt.autoprueba()
+    assert e.value.clase == "cuenta_empresa"

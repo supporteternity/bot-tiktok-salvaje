@@ -20,9 +20,10 @@ import html as html_lib
 import json
 import re
 from html.parser import HTMLParser
+from urllib.parse import urlparse
 
 from bot.pantallas import AvisoTikTok
-from bot.selectores import AVISOS, DIALOGOS_CONOCIDOS, JSON_AMBITO, JSON_SESION, MARCAS_SIN_SESION
+from bot.selectores import AVISOS, DIALOGOS_CONOCIDOS, JSON_AMBITO, JSON_SESION, MARCAS_SIN_SESION, RUTA_CENTRO_EMPRESAS
 from bot.selectores import RE_JSON_REHIDRATACION as _REHIDRATACION
 
 _SCRIPT = re.compile(r"<(script|style|noscript|template)\b.*?</\1>", re.S | re.I)
@@ -107,6 +108,9 @@ def analizar(html: str, url: str, cuenta: str = "") -> tuple[str, str] | None:
     """(clase, detalle) si hay que parar; None si la pantalla es normal."""
     if "/login" in url.split("?")[0]:
         return "sesion_cerrada", f"TikTok ha llevado al bot a la página de inicio de sesión ({url})"
+    if urlparse(url).path.startswith(RUTA_CENTRO_EMPRESAS):
+        # D65: cuenta de empresa. Aquí lo ven TODAS las pantallas (bandeja, autoprueba…), no solo el chat.
+        return "cuenta_empresa", f"TikTok ha llevado al bot al Centro para empresas ({url})"
 
     marcado = _marcado(html)
     if any(m in marcado for m in MARCAS_SIN_SESION):

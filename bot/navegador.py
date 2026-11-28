@@ -53,6 +53,34 @@ def carpeta_capturas() -> Path:
     return ruta
 
 
+# D65: cuánto se guardan las capturas (PNG + HTML de errores y avisos). Antes no se borraban nunca y, con el bot
+# encendido día y noche, la carpeta crecía sin límite.
+DIAS_CAPTURAS = 30
+
+# D65: Chrome del bot sin sonido. Al abrir un vídeo (p. ej. para fijar el comentario) podía sonar en la computadora
+# del cliente, también de noche. No cambia nada de lo que ve TikTok.
+ARGS_CHROME = ("--mute-audio",)
+
+
+def limpiar_capturas(ahora: datetime | None = None, dias: int = DIAS_CAPTURAS) -> int:
+    """Borra las capturas de más de `dias` días. Devuelve cuántos archivos borró."""
+    carpeta = config.carpeta_datos() / "capturas"
+    if not carpeta.is_dir():
+        return 0
+    limite = (ahora or datetime.now()).timestamp() - dias * 86_400
+    borrados = 0
+    for archivo in carpeta.iterdir():
+        try:
+            if archivo.is_file() and archivo.suffix in (".png", ".html") and archivo.stat().st_mtime < limite:
+                archivo.unlink()
+                borrados += 1
+        except OSError as e:  # un archivo abierto en Windows, etc.: se intenta otro día
+            log.warning("No se pudo borrar la captura %s: %s", archivo.name, e)
+    if borrados:
+        log.info("Capturas de más de %d días borradas: %d archivos", dias, borrados)
+    return borrados
+
+
 class Navegador:
     def __init__(self, visible: bool = True, minimizada: bool = False):
         self.visible = visible
@@ -73,6 +101,7 @@ class Navegador:
                 channel=canal(),
                 headless=not self.visible,
                 viewport=None,  # tamaño de ventana normal de Chrome
+                args=list(ARGS_CHROME),
             )
         except ErrorPlaywright as e:
             self._pw.stop()

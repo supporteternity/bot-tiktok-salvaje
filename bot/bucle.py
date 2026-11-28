@@ -332,6 +332,12 @@ class Bucle:
         if hecha:
             return
         try:
+            from bot import navegador  # aquí y no arriba: el bucle no necesita Playwright para nada más
+
+            navegador.limpiar_capturas()  # D65: una vez al día, en el descanso
+        except Exception as e:  # noqa: BLE001 — limpiar nunca debe parar al bot
+            log.warning("No se pudieron limpiar las capturas viejas: %s", e)
+        try:
             ok, detalle = self.pantallas.autoprueba()
         except AvisoTikTok:
             raise

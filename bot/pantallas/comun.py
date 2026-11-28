@@ -32,6 +32,8 @@ class Contexto:
     verificar_ms: int = 15_000
     # Tras enviar, cuánto se deja a TikTok para guardar el mensaje antes de reabrir el chat y comprobarlo.
     asentar_ms: int = 5_000
+    atajo: Any = None  # chat.Atajo: si el enlace directo al chat funciona (lo comparten todas las pantallas)
+    ultimo_aviso: tuple[str, str | None] | None = None  # (texto, captura) de un aviso desconocido bajo el mensaje
 
     @property
     def pagina(self) -> Page:

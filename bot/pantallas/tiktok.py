@@ -30,6 +30,8 @@ class PantallasTikTok:
         self.nav, self.conn = nav, conn
         self.rng = rng or random.Random()
         self.esperas = esperas  # carga_ms / elemento_ms / verificar_ms (los tests las acortan)
+        self.atajo = chat.Atajo()  # enlace directo al chat: se recuerda mientras el bot está abierto
+        self.ultimo_aviso: tuple[str, str | None] | None = None  # D65: aviso desconocido del último enviar_dm
 
     def comprobar_navegador(self) -> None:
         """Cada vuelta del bucle (también en pausa o frenado): si cerraron Chrome, NavegadorCerrado.
@@ -53,15 +55,21 @@ class PantallasTikTok:
         cuenta = (config.leer(self.conn, "cuenta") or "").strip().lstrip("@")
         tecleo = tuple(config.leer(self.conn, "velocidad_tecleo_ms"))
         return Contexto(nav=self.nav, cuenta=cuenta, revisar=lambda: vigia.revisar(self.nav, cuenta),
-                        tecleo_ms=tecleo, rng=self.rng, **self.esperas)
+                        tecleo_ms=tecleo, rng=self.rng, atajo=self.atajo, **self.esperas)
 
     # ------------------------------------------------------------ contrato Pantallas
 
     def abrir_perfil(self, usuario: str) -> InfoPerfil:
         return perfil.abrir(self.contexto(), usuario)
 
-    def enviar_dm(self, usuario: str, texto: str, simulado: bool, solo_si_nuevo: bool = False) -> ResultadoEnvio:
-        return chat.enviar(self.contexto(), usuario, texto, simulado, solo_si_nuevo)
+    def enviar_dm(self, usuario: str, texto: str, simulado: bool, solo_si_nuevo: bool = False,
+                  user_id: str | None = None) -> ResultadoEnvio:
+        ctx = self.contexto()
+        self.ultimo_aviso = None
+        try:
+            return chat.enviar(ctx, usuario, texto, simulado, solo_si_nuevo, user_id=user_id)
+        finally:
+            self.ultimo_aviso = ctx.ultimo_aviso
 
     def leer_bandeja(self):
         return bandeja.leer_lista(self.contexto())
@@ -72,8 +80,8 @@ class PantallasTikTok:
     def seguidores_nuevos(self) -> list[str]:
         return bandeja.seguidores_nuevos(self.contexto())
 
-    def dm_ya_enviado(self, usuario: str) -> bool | None:
-        return chat.ya_enviado(self.contexto(), usuario)
+    def dm_ya_enviado(self, usuario: str, user_id: str | None = None) -> bool | None:
+        return chat.ya_enviado(self.contexto(), usuario, user_id=user_id)
 
     def responder(self, reel_id: str, comentario_id: str, texto: str, simulado: bool) -> ResultadoRespuesta:
         fila = self.conn.execute(
@@ -126,6 +134,7 @@ class PantallasTikTok:
             for nombre in nombres:
                 if not ctx.aparece(ctx.loc(sel(nombre)), ctx.elemento_ms):
                     fallos.append(f"{nombre} ({url})")
+            ctx.revisar()  # p. ej. TikTok llevó al Centro para empresas mientras se esperaba (D65)
 
         mirar(url_perfil(ctx.cuenta), ("perfil_pagina", "icono_perfil_propio"))
         mirar(URL_MENSAJES, ("icono_mensajes", "chat_conversacion"))

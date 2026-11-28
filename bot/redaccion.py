@@ -22,6 +22,7 @@ AVISOS = {
     "desconocido": "un aviso que el bot no reconoce",
     "captcha": "un captcha (la prueba de «no soy un robot»)",
     "verificacion": "verificar la cuenta",
+    "cuenta_empresa": "el «Centro para empresas» al abrir un mensaje privado",
 }
 
 PANEL = "Abre «Panel del bot» en la computadora donde corre el bot."
