@@ -60,6 +60,10 @@ class FalsoTikTok:
     publicado: int = 1_763_900_000  # createTime de los reels
     aviso: str | None = None  # texto de un aviso (toast) que aparece en todas las páginas
     empresa: bool = False  # cuenta de empresa: los mensajes llevan al Centro para empresas (/business-suite)
+    # Bandeja (D66): quien escribió sin seguirse (usuario → su mensaje) sale en «Solicitudes de mensajes".
+    solicitudes: dict[str, str] = field(default_factory=dict)
+    bandeja_lenta_ms: int = 0  # como la real: la lista sale primero vacía (barras grises) y se rellena después
+    aceptadas: list[str] = field(default_factory=list)
     enviados: list[dict] = field(default_factory=list)
     publicados: list[dict] = field(default_factory=list)
     visitas: list[str] = field(default_factory=list)
@@ -89,6 +93,9 @@ class FalsoTikTok:
                 return
             if p is not None and p.mensajes != "se_pierde":
                 p.guardados.append(datos.get("texto", ""))
+            ruta.fulfill(json={"status_code": 0})
+        elif camino == "/api/im/aceptar":
+            self.aceptadas.append(ruta.request.post_data or "")
             ruta.fulfill(json={"status_code": 0})
         elif camino == "/api/comment/publish":
             datos = json.loads(ruta.request.post_data or "{}")
@@ -156,8 +163,7 @@ class FalsoTikTok:
         """`desde_perfil`: se llegó pulsando «Mensaje» en su perfil (la página aún trae sus datos). Por el enlace
         directo (?u=…) la página llega sin datos de ningún perfil."""
         if user_id is None:
-            lista = "".join(f'<div data-e2e="dm-new-conversation-item">{p.usuario}</div>' for p in self.personas.values())
-            return self._pagina(f'<div data-e2e="dm-new-conversation-list">{lista}</div>')
+            return self._bandeja()
         p = next(x for x in self.personas.values() if x.user_id == user_id)
         if not desde_perfil and p.directo_otra:
             p = self.personas[p.directo_otra]
@@ -209,6 +215,44 @@ if (editor) editor.addEventListener('keydown', async (e) => {
         uid = p.user_id if quien == p.usuario else f"id-{quien}"
         detalle = {"statusCode": 0, "userInfo": {"user": {"id": uid, "uniqueId": quien}}}
         return self._pagina(cuerpo, detalle if desde_perfil else None)
+
+    def _bandeja(self) -> str:
+        """/messages sin chat abierto. Como la real (28 nov): la lista llega vacía y se rellena pasados
+        `bandeja_lenta_ms`; «Solicitudes de mensajes» va arriba y, al pulsarla, enseña las solicitudes; al pulsar
+        una conversación se abre a la derecha (con «Aceptar» si es una solicitud)."""
+        def item(p, solicitud):
+            return {"conv": f"0:1:{p.user_id}:1", "usuario": p.usuario, "nombre": p.nombre or p.usuario,
+                    "texto": self.solicitudes.get(p.usuario, "") if solicitud else "", "sol": solicitud}
+        normales = [item(p, False) for p in self.personas.values() if p.usuario not in self.solicitudes]
+        sols = [item(self.personas[u], True) for u in self.solicitudes]
+        script = """
+<script>
+const normales = %(normales)s, sols = %(sols)s, cuenta = %(cuenta)s;
+const lista = document.querySelector('[data-e2e="dm-new-conversation-list"]');
+const caja = document.querySelector('[data-e2e="dm-new-chatbox"]');
+function pintar(items, cabecera) {
+  lista.innerHTML = cabecera + items.map(x => `<div data-e2e="dm-new-conversation-item" data-conv-id="${x.conv}"
+    aria-selected="false"><p data-e2e="dm-new-conversation-nickname">${x.nombre}</p></div>`).join('');
+  const sol = lista.querySelector('#sol');
+  if (sol) sol.addEventListener('click', () => pintar(sols, ''));
+  lista.querySelectorAll('[data-e2e="dm-new-conversation-item"]').forEach((el, i) =>
+    el.addEventListener('click', () => abrir(items[i])));
+}
+function abrir(x) {
+  const msg = x.texto ? `<div data-e2e="dm-new-chat-item"><a href="/@${x.usuario}"></a>
+    <div data-e2e="dm-new-message-text"><p>${x.texto}</p></div></div>` : '';
+  const aceptar = x.sol ? '<button data-e2e="dm-new-stranger-accept">Aceptar</button>' : '';
+  caja.innerHTML = `<p data-e2e="chat-uniqueid">@${x.usuario}</p>
+    <div data-e2e="dm-new-message-list" role="log">${msg}</div>${aceptar}`;
+  const b = caja.querySelector('[data-e2e="dm-new-stranger-accept"]');
+  if (b) b.addEventListener('click', () => { fetch('/api/im/aceptar', {method: 'POST', body: x.usuario}); b.remove(); });
+}
+setTimeout(() => pintar(normales, sols.length ? '<div id="sol">Solicitudes de mensajes</div>' : ''), %(lenta)d);
+</script>""" % {"normales": json.dumps(normales), "sols": json.dumps(sols), "cuenta": json.dumps(self.cuenta),
+       "lenta": self.bandeja_lenta_ms}
+        gris = '<div style="height:20px;margin:8px;background:#eee"></div>' * 5  # barras grises mientras carga
+        return self._pagina(f'<div data-e2e="dm-new-conversation-list">{gris}</div>'
+                            '<div data-e2e="dm-new-chatbox"></div>' + script)
 
     def _api_comentarios(self, reel_id: str, cursor: int, tam: int = 20) -> dict:
         lista = self.reels.get(reel_id, [])

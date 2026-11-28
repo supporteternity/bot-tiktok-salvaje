@@ -525,3 +525,30 @@ def test_cuenta_de_empresa_en_la_revision_diaria(tt, falso):
     with pytest.raises(AvisoTikTok) as e:
         tt.autoprueba()
     assert e.value.clase == "cuenta_empresa"
+
+
+# ------------------------------------------------------------------ D66: bandeja que carga despacio (TikTok real, 28 nov)
+
+
+@pytest.mark.parametrize("lenta_ms", [0, 2_500])
+def test_lee_y_abre_una_solicitud_aunque_la_lista_tarde_en_cargar(tt, falso, lenta_ms):
+    """Caso real del 28 nov (@persona.cinco): el bot vio la solicitud al leer la lista, pero al volver a /messages
+    para abrirla buscó «Solicitudes de mensajes» con la lista aún en barras grises y falló. Ahora espera a la lista."""
+    falso.solicitudes = {"ana": "Hola, quiero info"}
+    falso.bandeja_lenta_ms = lenta_ms
+    chats = tt.leer_bandeja()
+    solicitud = [c for c in chats if c.solicitud]
+    assert [c.conv_id for c in solicitud] == ["0:1:111:1"]
+    assert any(not c.solicitud for c in chats)  # las conversaciones normales también
+    leido = tt.leer_chat(solicitud[0], aceptar=True)
+    assert leido.usuario == "ana" and leido.aceptada is True
+    assert [m.texto for m in leido.mensajes] == ["Hola, quiero info"]
+    assert falso.aceptadas == ["ana"]
+
+
+def test_bandeja_sin_solicitudes_no_espera_de_mas(tt, falso):
+    import time
+    inicio = time.monotonic()
+    chats = tt.leer_bandeja()
+    assert chats and not any(c.solicitud for c in chats)
+    assert time.monotonic() - inicio < 6

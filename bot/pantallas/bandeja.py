@@ -22,6 +22,9 @@ log = logging.getLogger("bot.pantallas.bandeja")
 
 MAX_CHATS = 30  # solo los de arriba: la lista va del más reciente al más viejo
 MAX_SEGUIDORES = 50
+# D66 (TikTok real, 28 nov): la lista sale enseguida pero con barras grises y se rellena después. Cuánto se espera,
+# como mucho, a que salga alguna conversación o la entrada «Solicitudes de mensajes» (una bandeja vacía no la tiene).
+ESPERA_LISTA_MS = 10_000
 
 
 def _ir_a_mensajes(ctx: Contexto) -> None:
@@ -29,6 +32,8 @@ def _ir_a_mensajes(ctx: Contexto) -> None:
     if not ctx.aparece(ctx.loc(sel("bandeja_lista")), ctx.carga_ms):
         ctx.revisar()
         raise ctx.error("No carga la lista de mensajes")
+    # Hasta que salga lo de dentro (no basta con la caja de la lista: al principio solo trae barras grises).
+    ctx.aparece(ctx.loc(sel("chat_conversacion")).or_(ctx.loc(sel("bandeja_solicitudes"))), ESPERA_LISTA_MS)
     ctx.revisar()
 
 
@@ -46,13 +51,17 @@ def _chats_visibles(ctx: Contexto, solicitud: bool) -> list[ChatEnLista]:
     return chats
 
 
-def _abrir_solicitudes(ctx: Contexto) -> bool:
+def _abrir_solicitudes(ctx: Contexto, espera_ms: int = 0) -> bool:
+    """Pulsa «Solicitudes de mensajes» y espera a que salgan. `espera_ms`: cuánto esperar a que aparezca la entrada
+    (al abrir una solicitud que ya se vio en la lista, tiene que estar: se espera más)."""
     entrada = ctx.loc(sel("bandeja_solicitudes"))
-    if not entrada.count() or not entrada.first.is_visible():
+    hay = ctx.aparece(entrada, espera_ms) if espera_ms else (entrada.count() > 0 and entrada.first.is_visible())
+    if not hay:
         return False
     entrada.first.click()
     ctx.revisar()
     ctx.pagina.wait_for_timeout(ctx.rng.uniform(800, 1500))
+    ctx.aparece(ctx.loc(sel("chat_conversacion")), ctx.elemento_ms)
     return True
 
 
@@ -80,7 +89,7 @@ def _mensajes(ctx: Contexto) -> tuple[MensajeChat, ...]:
 
 def leer_chat(ctx: Contexto, chat: ChatEnLista, aceptar: bool) -> ChatLeido:
     _ir_a_mensajes(ctx)
-    if chat.solicitud and not _abrir_solicitudes(ctx):
+    if chat.solicitud and not _abrir_solicitudes(ctx, ctx.elemento_ms):
         raise ctx.error("No se encontró «Solicitudes de mensajes» para abrir una solicitud")
     conv_id = chat.conv_id.replace("\\", "").replace('"', "")
     item = ctx.pagina.locator(f'{sel("chat_conversacion").css}[data-conv-id="{conv_id}"]')
