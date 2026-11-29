@@ -31,7 +31,6 @@ class PantallasTikTok:
         self.rng = rng or random.Random()
         self.esperas = esperas  # carga_ms / elemento_ms / verificar_ms (los tests las acortan)
         self.atajo = chat.Atajo()  # enlace directo al chat: se recuerda mientras el bot está abierto
-        self.ultimo_aviso: tuple[str, str | None] | None = None  # D65: aviso desconocido del último enviar_dm
         self.acepto_solicitud = False  # el último enviar_dm aceptó una solicitud de mensajes (auditoría 28 nov)
 
     def comprobar_navegador(self) -> None:
@@ -66,11 +65,11 @@ class PantallasTikTok:
     def enviar_dm(self, usuario: str, texto: str, simulado: bool, solo_si_nuevo: bool = False,
                   user_id: str | None = None) -> ResultadoEnvio:
         ctx = self.contexto()
-        self.ultimo_aviso, self.acepto_solicitud = None, False
+        self.acepto_solicitud = False
         try:
             return chat.enviar(ctx, usuario, texto, simulado, solo_si_nuevo, user_id=user_id)
         finally:
-            self.ultimo_aviso, self.acepto_solicitud = ctx.ultimo_aviso, ctx.acepto_solicitud
+            self.acepto_solicitud = ctx.acepto_solicitud
 
     def leer_bandeja(self):
         return bandeja.leer_lista(self.contexto())

@@ -406,11 +406,12 @@ def _por_aviso(ctx: Contexto, usuario: str, mensaje) -> ResultadoEnvio | None:
         log.warning("TikTok rechazó el mensaje a @%s: %s", usuario, texto_aviso)
         return "bloqueado"
     if clase == "desconocido":
-        # D65: un aviso que el bot no conoce. Puede ser de la otra persona o de NUESTRA cuenta con otras palabras:
-        # captura para soporte y cuenta como «no llegó» (con varios seguidos, pausa de privados).
+        # D67 (decisión del usuario, 28 nov; CLAUDE.md: ante un aviso de TikTok el bot se para y avisa a una persona):
+        # un aviso que el bot no conoce puede ser sobre NUESTRA cuenta. Se para al PRIMERO, con captura, y espera a
+        # que una persona lo mire y pulse «Reanudar». (Antes, D65, seguía y solo pausaba los privados al tercero.)
         log.warning("Aviso desconocido bajo el mensaje a @%s: %s", usuario, texto_aviso)
-        ctx.ultimo_aviso = (texto_aviso, _captura(ctx, "aviso-chat-desconocido"))
-        return "aviso"
+        raise AvisoTikTok("aviso_chat", f"Aviso que el bot no conoce bajo el mensaje a @{usuario}: «{texto_aviso}»",
+                          _captura(ctx, "aviso-chat-desconocido"))
     log.info("Mensaje a @%s no entregado: %s", usuario, texto_aviso)
     return "cerrado"
 

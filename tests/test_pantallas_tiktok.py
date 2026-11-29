@@ -463,18 +463,13 @@ def test_cuenta_de_empresa_tambien_por_el_enlace_directo(tt, falso):
 # ------------------------------------------------------------------ D65: avisos desconocidos y avisos que salen tarde
 
 
-def test_aviso_desconocido_bajo_el_mensaje_cuenta_como_no_llego_con_captura(tt, falso):
+def test_aviso_desconocido_bajo_el_mensaje_para_al_bot_con_captura(tt, falso):
+    """D67 (decisión del usuario): un aviso que el bot no conoce puede ser sobre NUESTRA cuenta → se para al primero."""
     falso.personas["noentrega"].aviso_texto = "Algo que TikTok nunca había dicho"
-    assert tt.enviar_dm("noentrega", "Hola", simulado=False) == "aviso"
-    texto, captura = tt.ultimo_aviso
-    assert texto == "Algo que TikTok nunca había dicho" and Path(captura).is_file()
-
-
-def test_tras_un_envio_normal_no_queda_aviso_apuntado(tt, falso):
-    falso.personas["noentrega"].aviso_texto = "Algo que TikTok nunca había dicho"
-    tt.enviar_dm("noentrega", "Hola", simulado=False)
-    assert tt.enviar_dm("ana", "Hola Ana", simulado=False) == "enviado"
-    assert tt.ultimo_aviso is None
+    with pytest.raises(AvisoTikTok) as e:
+        tt.enviar_dm("noentrega", "Hola", simulado=False)
+    assert e.value.clase == "aviso_chat" and "Algo que TikTok nunca había dicho" in e.value.detalle
+    assert Path(e.value.captura).is_file() and getattr(e.value, "tras_enviar", False) is True
 
 
 @pytest.mark.parametrize("texto", [
@@ -507,7 +502,9 @@ def test_aviso_de_ritmo_al_reabrir_el_chat_frena(tt, falso):
 def test_aviso_desconocido_al_reabrir_el_chat(tt, falso):
     falso.personas["ana"].mensajes = "aviso_tarde"
     falso.personas["ana"].aviso_texto = "Texto nuevo de TikTok"
-    assert tt.enviar_dm("ana", "Hola Ana", simulado=False) == "aviso"
+    with pytest.raises(AvisoTikTok) as e:
+        tt.enviar_dm("ana", "Hola Ana", simulado=False)
+    assert e.value.clase == "aviso_chat"
 
 
 # ------------------------------------------------------------------ D65: cuenta de empresa en todas las pantallas

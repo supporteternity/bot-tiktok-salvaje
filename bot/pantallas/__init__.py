@@ -19,9 +19,7 @@ class InfoPerfil:
     te_sigue: bool | None = None  # ¿sigue a la cuenta del bot? None = no se pudo saber
 
 
-ResultadoEnvio = Literal["enviado", "cerrado", "dudoso", "ya_hablado", "bloqueado", "aviso"]  # ya_hablado: D36, no se envió nada
-# aviso (D65): debajo de nuestro mensaje salió un aviso de TikTok que el bot no conoce. Se trata como «no llegó»;
-# el texto y la captura quedan en `Pantallas.ultimo_aviso`.
+ResultadoEnvio = Literal["enviado", "cerrado", "dudoso", "ya_hablado", "bloqueado"]  # ya_hablado: D36, no se envió nada
 # bloqueado (27 nov): TikTok contestó al enviar que no lo deja pasar (código 7195, «sending_ban»). No le llegó.
 
 
@@ -54,7 +52,8 @@ class AvisoTikTok(Exception):
     """TikTok muestra un aviso, captcha, verificación o cierra la sesión (lo detecta el vigía).
 
     `clase`: demasiado_rapido | restringido | desconocido | captcha | verificacion | sesion_cerrada |
-    cuenta_empresa (los privados se abren en el Centro para empresas: el bot no sabe escribir ahí)
+    cuenta_empresa (los privados se abren en el Centro para empresas: el bot no sabe escribir ahí) |
+    aviso_chat (aviso rojo desconocido bajo nuestro mensaje: se para y espera a una persona, D67)
     """
 
     def __init__(self, clase: str, detalle: str = "", captura: str | None = None):
@@ -71,7 +70,6 @@ class ErrorPantalla(Exception):
 
 
 class Pantallas(Protocol):
-    ultimo_aviso: tuple[str, str | None] | None  # (texto, captura) del aviso desconocido del último enviar_dm
     acepto_solicitud: bool  # el último enviar_dm aceptó una solicitud de mensajes para poder escribir
 
     def abrir_perfil(self, usuario: str) -> InfoPerfil: ...

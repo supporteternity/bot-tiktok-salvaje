@@ -25,7 +25,6 @@ class PantallasFalsas:
     respuestas: list = field(default_factory=list)
     ya_hablados: set = field(default_factory=set)  # D36: chats donde ya hay mensajes nuestros
     ids_chat: list = field(default_factory=list)  # user_id que recibió enviar_dm / dm_ya_enviado (enlace directo)
-    ultimo_aviso: tuple | None = None  # (texto, captura) de un aviso desconocido (D65)
     acepto_solicitud: bool = False  # el último enviar_dm aceptó una solicitud (auditoría 28 nov)
 
     def _quiza_fallar(self, donde):
@@ -969,33 +968,29 @@ def test_mensaje_posterior_con_el_numero_interno(entorno):
     assert p.ids_chat == ["7001"]
 
 
-# ---------------------------------------------------------------- D65: aviso desconocido bajo el mensaje
+# ---------------------------------------------------------------- D67: aviso desconocido bajo el mensaje → se para
 
 
-def test_aviso_desconocido_cuenta_como_no_llego_y_deja_la_captura_en_el_registro(entorno):
+def test_aviso_desconocido_para_al_bot_y_tras_reanudar_queda_para_revisar_sin_repetir(entorno):
     conn, p, r, ej = entorno
-    p.envio, p.ultimo_aviso = "aviso", ("Texto raro de TikTok", "/datos/capturas/aviso.png")
+    aviso = AvisoTikTok("aviso_chat", "Aviso que el bot no conoce bajo el mensaje a @ana: «Texto raro»", "/c/aviso.png")
+    aviso.tras_enviar = True
+    p.fallo_en, p.fallo = "envio", aviso
     meter_comentario(conn, "c1", "ana")
+    meter_comentario(conn, "c2", "bea")
+    paso = ej.paso(AHORA)
+    assert paso.freno.modo == "parado_revision" and paso.freno.alerta.tipo == "necesita_persona"
+    assert estado(conn, "c1") == "dm_enviando"  # pulsó enviar: no se sabe si llegó
+    assert estado(conn, "c2") == "en_cola"  # (que el bucle no siga mientras está parado lo prueba test_bucle)
+    # Una persona lo mira y pulsa «Reanudar»: el mensaje de ana tenía el aviso → no le llegó, queda para revisar.
+    p.fallo_en, p.ya_enviado = None, False
+    ej.freno.reanudar_manual(AHORA)
     hasta_parar(ej)
-    assert acciones(conn)[0] == ("dm", "aviso")
-    assert contacto(conn, "ana")["resultado"] == "dm_no_entregado"  # se le invita en público a escribir
-    assert estado(conn, "c1") == "completado_cerrado"
-    ev = conn.execute("SELECT detalle, captura FROM eventos WHERE tipo = 'aviso_chat'").fetchone()
-    assert ev["detalle"].startswith("c1: ") and "Texto raro de TikTok" in ev["detalle"]
-    assert ev["captura"] == "/datos/capturas/aviso.png"
+    assert estado(conn, "c1") == "dudoso" and [u for u, *_ in p.envios] == ["bea"]
 
 
-def test_tres_avisos_desconocidos_seguidos_pausan_los_privados(entorno):
-    conn, p, r, ej = entorno
-    from bot import reglas
-    p.envio = "aviso"
-    _comentan(conn, "ana", "bea", "carla", "dani")
-    hasta_parar(ej)
-    assert [u for u, *_ in p.envios] == ["ana", "bea", "carla"]  # dani: sin intento de privado
-    assert reglas.privados_en_pausa(conn, AHORA) == AHORA + timedelta(hours=24)
-
-
-def test_avisos_desconocidos_y_no_llegados_se_suman_para_la_pausa(entorno):
+def test_acciones_aviso_de_antes_siguen_contando_para_la_pausa(entorno):
+    """Las acciones «aviso» que dejó la versión D65 cuentan como «no llegó» (bases de antes de D67)."""
     conn, p, r, ej = entorno
     from bot import reglas
     with conn:
@@ -1003,19 +998,6 @@ def test_avisos_desconocidos_y_no_llegados_se_suman_para_la_pausa(entorno):
             conn.execute("INSERT INTO acciones (tipo, comentario_id, resultado, hecho_en) VALUES ('dm', ?, ?, ?)",
                          (f"x{i}", res, iso(AHORA)))
     assert reglas.privados_en_pausa(conn, AHORA) == AHORA + timedelta(hours=24)
-
-
-def test_aviso_desconocido_en_un_mensaje_posterior_queda_como_dudoso(entorno):
-    conn, p, r, ej = entorno
-    p.envio, p.ultimo_aviso = "aviso", ("Texto raro", None)
-    with conn:
-        conn.execute("INSERT INTO contactos (user_id, usuario) VALUES ('7001', 'ana')")
-        conn.execute("INSERT INTO envios (user_id, usuario, tipo, creado_en, listo_desde, actualizado_en) "
-                     "VALUES ('7001', 'ana', 'seguimiento', ?, ?, ?)", (*(ejecutor.iso(AHORA),) * 3,))
-        conn.execute("INSERT INTO textos (tipo, contenido) VALUES ('seguimiento', '¿Pudiste verla?')")
-    hasta_parar(ej)
-    assert conn.execute("SELECT estado FROM envios").fetchone()[0] == "dudoso"
-    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'aviso_chat'").fetchone()[0] == 1
 
 
 # ---------------------------------------------------------------- auditoría 28 nov

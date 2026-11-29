@@ -90,7 +90,7 @@ def privados_en_pausa(conn: sqlite3.Connection, ahora: datetime) -> datetime | N
     filas = conn.execute(
         "SELECT resultado, hecho_en FROM acciones WHERE tipo = 'dm' AND comentario_id IS NOT NULL "
         "AND resultado IN ('ok', 'dudoso', 'aviso') ORDER BY id DESC LIMIT ?", (NO_LLEGAN_SEGUIDOS,)).fetchall()
-    # «aviso» (D65): debajo salió un aviso de TikTok que el bot no conoce; cuenta como «no llegó».
+    # «aviso»: acciones de la versión D65 (aviso desconocido = «no llegó»). Desde D67 el bot se para y ya no las crea.
     if len(filas) == NO_LLEGAN_SEGUIDOS and all(f[0] in ("dudoso", "aviso") for f in filas):
         candidatas.append(_fecha(filas[0][1]) + PAUSA_PRIVADOS)
     hasta = max(candidatas, default=None)

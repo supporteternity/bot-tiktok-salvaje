@@ -72,6 +72,16 @@ def test_cuenta_de_empresa_para_y_pide_hablar_con_soporte(conn):
     assert eventos(conn, "aviso_tiktok") == [] and len(eventos(conn, "cuenta_empresa")) == 1
 
 
+def test_aviso_desconocido_bajo_un_privado_para_hasta_que_una_persona_reanude(conn):
+    """D67: puede ser sobre nuestra cuenta → parado_revision con correo «Te necesita». No baja el nivel."""
+    config.guardar(conn, "nivel_ritmo", 3)
+    r = freno.Freno(conn).aviso("aviso_chat", "Aviso que el bot no conoce: «x»", "cap.png", AHORA)
+    assert r.modo == "parado_revision" and r.hasta is None and r.alerta.tipo == "necesita_persona"
+    assert "no conoce" in r.alerta.asunto and "Reanudar" in r.alerta.cuerpo and r.alerta.captura == "cap.png"
+    assert config.leer(conn, "nivel_ritmo") == 3 and eventos(conn, "aviso_tiktok") == []
+    assert len(eventos(conn, "aviso_chat")) == 1
+
+
 def test_5_sesion_cerrada(conn):
     r = freno.Freno(conn).aviso("sesion_cerrada", "", None, AHORA)
     assert r.modo == "sesion_cerrada" and r.alerta.tipo == "necesita_persona"

@@ -237,10 +237,6 @@ class Ejecutor:
         if rechazado:
             resultado = "dudoso"
             self._apuntar_rechazo(c["usuario"], ahora)
-        aviso = resultado == "aviso"  # D65: aviso desconocido bajo el mensaje: «no llegó», con captura para soporte
-        if aviso:
-            resultado = "dudoso"
-            self._apuntar_aviso(cid, c["usuario"], ahora)
 
         self.freno.accion_ok()
         if resultado == "ya_hablado":  # D36: ya tenía mensajes nuestros (ManyChat, el equipo…): sin enlace otra vez
@@ -258,12 +254,10 @@ class Ejecutor:
             # persona queda en la etapa A, así que cuando escriba ella, el bot le manda el enlace en esa
             # conversación (si ya hubiera un mensaje nuestro en el chat, no se repite: D36).
             with db.junto(self.conn):
-                self._accion("dm", c, "aviso" if aviso else "dudoso", ahora, texto_id, seguidor=seguidor)
+                self._accion("dm", c, "dudoso", ahora, texto_id, seguidor=seguidor)
                 reglas.marcar_contactado(self.conn, c["user_id"], NO_ENTREGADO, ahora, c["reel_id"])
                 self._estado(cid, self._tras_cerrado(c), ahora, intentos=0,
-                             ultimo_error=("TikTok puso un aviso desconocido bajo el mensaje privado (ver captura)"
-                                           if aviso else "TikTok no dejó enviar el mensaje privado")
-                             + ": se le invita en público a escribir")
+                             ultimo_error="TikTok no dejó enviar el mensaje privado: se le invita en público a escribir")
             self.ritmo.hecho("dm", ahora)
             return Paso(True, comentario_id=cid, freno=self._si_empieza_pausa(ahora, rechazado))
 
@@ -286,15 +280,6 @@ class Ejecutor:
             with self.conn:
                 self.conn.execute("INSERT INTO acciones (tipo, resultado, hecho_en) VALUES ('aceptar', 'ok', ?)",
                                   (iso(ahora),))
-
-    def _apuntar_aviso(self, cid: str | None, usuario: str, ahora: datetime) -> None:
-        """D65: el texto y la captura del aviso desconocido, para soporte. Con «<comentario>: …» el Registro del panel
-        enseña la captura junto a ese comentario."""
-        texto, captura = getattr(self.pantallas, "ultimo_aviso", None) or ("(sin texto)", None)
-        detalle = f"aviso desconocido bajo el privado a @{usuario}: «{texto}»"
-        with self.conn:
-            self.conn.execute("INSERT INTO eventos (tipo, detalle, captura, creado_en) VALUES ('aviso_chat', ?, ?, ?)",
-                              (f"{cid}: {detalle}" if cid else detalle, captura, iso(ahora)))
 
     def _si_empieza_pausa(self, ahora: datetime, rechazado: bool = False) -> Resultado | None:
         """Tras un privado que no llegó: si con él ya van NO_LLEGAN_SEGUIDOS, empieza la pausa de privados y se avisa."""
@@ -599,9 +584,6 @@ class Ejecutor:
 
         self.freno.accion_ok()
         if resultado == "bloqueado":  # TikTok contestó 7195: como «no llegó» (no cuenta para la pausa, D50/D51)
-            resultado = "dudoso"
-        if resultado == "aviso":  # D65: aviso desconocido bajo el mensaje: como «no llegó», con captura para soporte
-            self._apuntar_aviso(None, k["usuario"], ahora)
             resultado = "dudoso"
         if resultado in ("cerrado", "ya_hablado"):
             with db.junto(self.conn):

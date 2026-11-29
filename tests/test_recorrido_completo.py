@@ -222,3 +222,26 @@ def test_comentario_durante_el_descanso_nocturno_se_atiende_al_acabar(mundo):
     comentar(falso, "r1", "c1", "ana", "Info", ini + timedelta(minutes=5))
     t = correr(bucle, ini + timedelta(minutes=10), todos_terminados(conn), max_minutos=60 * 8)
     assert t >= fin and len(privados(falso)["7001"]) == 1
+
+
+def test_aviso_que_el_bot_no_conoce_lo_para_hasta_que_una_persona_reanuda(mundo):
+    """D67 (decisión del usuario): al primer aviso desconocido bajo un privado, el bot se para, avisa con captura y no
+    escribe a nadie más; al pulsar «Reanudar» sigue con los demás sin repetir el mensaje del aviso."""
+    conn, falso, bucle, correos = mundo
+    falso.personas["ana"].mensajes = "no_entrega"
+    falso.personas["ana"].aviso_texto = "Algo nuevo que TikTok nunca había dicho"
+    comentar(falso, "r1", "c1", "ana", "Info", AHORA - timedelta(minutes=3))
+    comentar(falso, "r1", "c2", "beto", "Info", AHORA - timedelta(minutes=2))
+    modo = lambda: conn.execute("SELECT modo FROM estado_bot").fetchone()[0]  # noqa: E731
+    t = correr(bucle, AHORA, lambda: modo() == "parado_revision")
+    aviso = [c for c in correos if "no conoce" in c.asunto]
+    assert aviso and aviso[0].tipo == "necesita_persona" and aviso[0].captura
+    # Una hora parado: no escribe a beto.
+    for i in range(60):
+        bucle.vuelta(t + timedelta(minutes=i))
+    assert [x["u"] for x in falso.enviados] == ["7001"] and modo() == "parado_revision"
+    bucle.freno.reanudar_manual(t + timedelta(hours=1))  # la persona mira la captura y pulsa «Reanudar»
+    correr(bucle, t + timedelta(hours=1), lambda: estados(conn).get("c2") in TERMINADOS)
+    assert [x["u"] for x in falso.enviados] == ["7001", "7002"]  # a ana no se le repite
+    assert estados(conn)["c1"] == "dudoso"  # su mensaje tenía el aviso: queda en «Necesitan atención» del panel
+    assert len(privados(falso)["7002"]) == 1

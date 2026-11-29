@@ -116,6 +116,25 @@ class Freno:
                     "2. No pulses «Reanudar» hasta que soporte te lo diga: el bot se volvería a parar en el primer "
                     f"mensaje privado.{_con_captura(captura)}{r.tecnico(detalle)}", captura))
 
+            if clase == "aviso_chat":
+                # D67 (decisión del usuario, 28 nov): aviso desconocido bajo un privado. Puede ser sobre nuestra cuenta:
+                # se para hasta que una persona lo mire. No baja el nivel ni cuenta como aviso de ritmo (puede ser
+                # solo sobre la otra persona); si era de ritmo, la persona puede esperar antes de reanudar.
+                self._evento("aviso_chat", detalle, captura, ahora)
+                self._poner_modo("parado_revision", None, "Parado: TikTok puso un aviso que el bot no conoce")
+                return Resultado("parado_revision", None, Alerta(
+                    "necesita_persona",
+                    r.asunto(r.TE_NECESITA, "Te necesita: TikTok puso un aviso que el bot no conoce"),
+                    "Debajo de un mensaje privado del bot, TikTok mostró un aviso que el bot no conoce. Puede ser sobre "
+                    "la persona (por ejemplo, que no recibe mensajes) o sobre tu cuenta (por ejemplo, un bloqueo "
+                    "temporal). Para cuidar la cuenta, el bot se paró y no sigue hasta que alguien lo mire.\n\n"
+                    "Qué tienes que hacer:\n"
+                    "1. Mira la captura que va con este correo y lee el aviso.\n"
+                    "2. Si habla de la otra persona (no puede recibir mensajes, privacidad…), abre «Panel del bot» y "
+                    "pulsa «Reanudar».\n"
+                    "3. Si habla de tu cuenta (bloqueo, límite, normas…), no reanudes: espera un día y escribe a soporte "
+                    f"con este correo.{_con_captura(captura)}{r.tecnico(detalle)}", captura))
+
             if clase == "sesion_cerrada":
                 self._evento("sesion_cerrada", detalle, captura, ahora)
                 self._poner_modo("sesion_cerrada", None, "Sesión de TikTok cerrada: hay que iniciarla a mano")
