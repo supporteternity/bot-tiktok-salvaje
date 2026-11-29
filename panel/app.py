@@ -353,7 +353,7 @@ def crear_app() -> FastAPI:
             "tope_recomendado": ritmo.TOPE_DM_RECOMENDADO, "tope_seguidores": cfg["tope_dm_seguidores_dia"],
             "topes_seguidores": ritmo.TOPES_SEGUIDORES_DIA, "seguidores_recomendado": ritmo.TOPE_SEGUIDORES_RECOMENDADO,
             "latido": _hace(estado["ultimo_latido"], momento),
-            "privados_pausa": reglas.privados_en_pausa(conn, momento),
+            "privados_pausa": reglas.pausa_privados(conn, momento),
             # «+c.user_id»: que SQLite busque por fecha (índice) y no recorra todos los comentarios (medido: 0,4 → 0,09 s).
             "atender": conn.execute(f"SELECT COUNT(DISTINCT +c.user_id) FROM comentarios c JOIN contactos p "
                                     f"ON p.user_id = +c.user_id WHERE {SQL_ATENDER} AND c.comentado_en >= ?",

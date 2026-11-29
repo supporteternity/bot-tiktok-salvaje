@@ -572,10 +572,15 @@ def test_inicio_avisa_si_los_privados_estan_en_pausa(cliente, conn):
     from datetime import UTC, datetime
     assert "Mensajes privados en pausa" not in cliente.get("/").text
     with conn:
-        for i in range(3):
+        for i in range(9):
             conn.execute("INSERT INTO acciones (tipo, comentario_id, resultado, hecho_en) VALUES ('dm', ?, 'dudoso', ?)",
                          (f"x{i}", iso(datetime.now(UTC))))
-    assert "Mensajes privados en pausa hasta" in cliente.get("/").text
+    assert "Mensajes privados en pausa" not in cliente.get("/").text  # 9 seguidos todavía no
+    with conn:
+        conn.execute("INSERT INTO acciones (tipo, comentario_id, resultado, hecho_en) VALUES ('dm', 'x9', 'dudoso', ?)",
+                     (iso(datetime.now(UTC)),))
+    texto = cliente.get("/").text
+    assert "Mensajes privados en pausa hasta" in texto and "aviso 1: pausa de 1 h" in texto
 
 
 def test_inicio_avisa_si_no_salen_los_correos_de_aviso_hasta_que_vuelven_a_salir(cliente, conn):

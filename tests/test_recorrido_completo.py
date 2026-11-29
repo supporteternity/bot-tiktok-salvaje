@@ -148,7 +148,7 @@ def test_si_tiktok_no_deja_pasar_los_privados_se_invita_en_publico_y_se_pausa(mu
     # D50/D51: un rechazo 7195 («para proteger nuestra comunidad») pausa los privados YA: los demás no se intentan.
     assert len(falso.enviados) == 1
     assert all(e == "completado_cerrado" for e in estados(conn).values())  # todos reciben la invitación pública
-    assert any("pausa de 24 h" in c.asunto for c in correos)
+    assert any("pausa de 1 h (aviso 1)" in c.asunto for c in correos)
 
 
 def textos_activos(conn, tipo):

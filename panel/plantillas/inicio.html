@@ -58,8 +58,8 @@
   <a href="/registro?estado=atender">Verlas y actuar</a></span></p>
 {% endif %}
 {% if privados_pausa %}
-<p class="aviso aviso-ambar">{{ c.icono('alerta') }}<span><strong>Mensajes privados en pausa hasta {{ privados_pausa.isoformat() | local }} (Utah).</strong>
-  TikTok no dejó pasar los últimos privados y, para cuidar la cuenta, el bot no intenta más hasta esa hora. Mientras tanto contesta en público a cada comentario invitando a escribir, y a quien escribe le manda el enlace. Después vuelve a probar solo. No tienes que hacer nada.</span></p>
+<p class="aviso aviso-ambar">{{ c.icono('alerta') }}<span><strong>Mensajes privados en pausa hasta {{ privados_pausa.hasta.isoformat() | local }} (Utah)</strong> (aviso {{ privados_pausa.nivel }}: pausa de {{ (privados_pausa.duracion.total_seconds() // 3600) | int }} h).
+  TikTok no dejó pasar los últimos privados y, para cuidar la cuenta, el bot no intenta más hasta esa hora (las pausas van de 1 h a 4 h y después 24 h si se repite). Mientras tanto contesta en público a cada comentario invitando a escribir, y a quien escribe le manda el enlace. Después vuelve a probar solo. No tienes que hacer nada.</span></p>
 {% endif %}
 
 <div class="tablero">

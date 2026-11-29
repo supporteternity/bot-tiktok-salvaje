@@ -258,12 +258,23 @@ class Ejecutor:
                 reglas.marcar_contactado(self.conn, c["user_id"], NO_ENTREGADO, ahora, c["reel_id"])
                 self._estado(cid, self._tras_cerrado(c), ahora, intentos=0,
                              ultimo_error="TikTok no dejó enviar el mensaje privado: se le invita en público a escribir")
+                self._apuntar_no_llego(c["usuario"], rechazado, ahora)
             self.ritmo.hecho("dm", ahora)
             return Paso(True, comentario_id=cid, freno=self._si_empieza_pausa(ahora, rechazado))
 
+        # 29 nov: si había habido pausas de privados y este llega, la escalera vuelve a empezar: queda registrado.
+        pausa_previa = None if cfg["modo_prueba"] else reglas.ultima_pausa_privados(self.conn)
         with db.junto(self.conn):
             self._accion("dm", c, "simulado" if cfg["modo_prueba"] else "ok", ahora, texto_id, seguidor=seguidor)
             self._dm_enviado(c, cfg, ahora)
+            if pausa_previa:
+                self.conn.execute(
+                    "INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('pausa_privados_fin', ?, ?)",
+                    (f"Los privados vuelven a llegar (@{c['usuario']}) tras {pausa_previa.nivel} "
+                     f"{'aviso' if pausa_previa.nivel == 1 else 'avisos'}: la próxima pausa vuelve a ser de "
+                     f"{reglas.texto_duracion(reglas.PAUSAS_PRIVADOS[0])}", iso(ahora)))
+        if pausa_previa:
+            log.info("Los privados vuelven a llegar tras %s avisos: escalera de pausas a cero", pausa_previa.nivel)
         textos.marcar_usado(self.conn, texto_id)
         self.ritmo.hecho("dm", ahora)
         return Paso(True, comentario_id=cid)
@@ -272,6 +283,15 @@ class Ejecutor:
         with self.conn:
             self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('privado_rechazado', ?, ?)",
                               (f"TikTok no dejó pasar el privado a @{usuario} (código 7195)", iso(ahora)))
+
+    def _apuntar_no_llego(self, usuario: str, rechazado: bool, ahora: datetime) -> None:
+        """29 nov: cada privado que no llega queda en el registro, con cuántos van seguidos (panel de administración)."""
+        seguidos = reglas.privados_seguidos_sin_llegar(self.conn)
+        detalle = (f"No llegó el privado a @{usuario}" + (" (rechazo 7195)" if rechazado else "")
+                   + f": {seguidos} seguidos sin llegar (pausa a los {reglas.NO_LLEGAN_SEGUIDOS})")
+        self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('privado_no_llego', ?, ?)",
+                          (detalle, iso(ahora)))
+        log.warning(detalle)
 
     def _apuntar_aceptacion(self, ahora: datetime) -> None:
         """Auditoría 28 nov: si para escribir hubo que aceptar una solicitud de mensajes, es una acción más en TikTok
@@ -282,27 +302,37 @@ class Ejecutor:
                                   (iso(ahora),))
 
     def _si_empieza_pausa(self, ahora: datetime, rechazado: bool = False) -> Resultado | None:
-        """Tras un privado que no llegó: si con él ya van NO_LLEGAN_SEGUIDOS, empieza la pausa de privados y se avisa."""
-        hasta = reglas.privados_en_pausa(self.conn, ahora)
-        if not hasta:
-            return None
+        """Tras un privado que no llegó: si con él salta un aviso (NO_LLEGAN_SEGUIDOS seguidos, la prueba tras una
+        pausa que tampoco llega, o un rechazo 7195), empieza la pausa de su escalón (1 h, 4 h, 24 h) y se avisa."""
+        pausa = reglas.pausa_privados(self.conn, ahora)
+        if not pausa or iso(pausa.hasta - pausa.duracion) != iso(ahora):
+            return None  # sin pausa, o ya estaba en pausa de antes (no se repite el aviso)
+        hasta, nivel, dur = pausa.hasta, pausa.nivel, reglas.texto_duracion(pausa.duracion)
+        if rechazado:
+            motivo = "TikTok rechazó un privado (código 7195)"
+            que_paso = ("TikTok rechazó un mensaje privado del bot con el aviso «no se envió para proteger nuestra "
+                        "comunidad» (código 7195). ")
+        elif nivel == 1:
+            motivo = f"TikTok no deja pasar {reglas.NO_LLEGAN_SEGUIDOS} privados seguidos"
+            que_paso = f"TikTok no deja pasar {reglas.NO_LLEGAN_SEGUIDOS} mensajes privados seguidos. "
+        else:
+            motivo = "tampoco llegó el privado de prueba tras la pausa anterior"
+            que_paso = "Después de la pausa anterior, el bot probó con un mensaje privado y TikTok tampoco lo dejó pasar. "
+        siguiente = reglas.texto_duracion(reglas.duracion_pausa(nivel + 1))
         with self.conn:
-            motivo = ("TikTok rechazó un privado (código 7195)" if rechazado
-                      else f"{reglas.NO_LLEGAN_SEGUIDOS} privados seguidos no llegaron")
             self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('pausa_privados', ?, ?)",
-                              (f"{motivo}: sin privados hasta {iso(hasta)}", iso(ahora)))
-        log.warning("Pausa de privados hasta %s (%s)", iso(hasta), motivo)
-        que_paso = ("TikTok rechazó un mensaje privado del bot con el aviso «no se envió para proteger nuestra comunidad» "
-                    "(código 7195). " if rechazado else
-                    f"TikTok no dejó pasar los últimos {reglas.NO_LLEGAN_SEGUIDOS} mensajes privados. ")
+                              (f"Aviso {nivel}: {motivo}. Pausa de {dur}, sin privados hasta {iso(hasta)}", iso(ahora)))
+        log.warning("Pausa de privados (aviso %s, %s) hasta %s (%s)", nivel, dur, iso(hasta), motivo)
         return Resultado("activo", hasta, Alerta(
-            "frenado", redaccion.asunto(redaccion.SOLO_AVISO, "TikTok no deja pasar los mensajes privados: pausa de 24 h"),
+            "frenado", redaccion.asunto(redaccion.SOLO_AVISO,
+                                        f"TikTok no deja pasar los mensajes privados: pausa de {dur} (aviso {nivel})"),
             que_paso + "Cuando pasa esto, "
-            "TikTok suele seguir bloqueándolos unas horas, y cada intento alarga el bloqueo.\n\n"
-            f"Para cuidar la cuenta, el bot no intentará mensajes privados hasta {redaccion.cuando(hasta, ahora)}. "
-            "Mientras tanto sigue trabajando: contesta en público a cada comentario invitando a escribir, y a quien "
-            "escribe le manda el enlace en esa conversación. Después vuelve a probar con un privado; si llega, todo "
-            "sigue normal.\n\n"
+            "TikTok suele seguir bloqueándolos un tiempo, y cada intento alarga el bloqueo.\n\n"
+            f"Para cuidar la cuenta, el bot no intentará mensajes privados hasta {redaccion.cuando(hasta, ahora)} "
+            f"(pausa de {dur}). Mientras tanto sigue trabajando: contesta en público a cada comentario invitando a "
+            "escribir, y a quien escribe le manda el enlace en esa conversación. Después vuelve a probar con un "
+            f"privado: si llega, todo sigue normal; si no, la próxima pausa será de {siguiente} "
+            f"(las pausas van de 1 h a 4 h y después 24 h).\n\n"
             "No tienes que hacer nada. Si te llega este correo varios días seguidos, avisa a soporte."))
 
     def _sin_privado(self, c: sqlite3.Row, ahora: datetime) -> Paso:

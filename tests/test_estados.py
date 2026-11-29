@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pytest
 
-from bot import config, ejecutor
+from bot import config, ejecutor, reglas
 from bot.freno import Freno
 from bot.pantallas import AvisoTikTok, ErrorPantalla, InfoPerfil
 from bot.ritmo import Decision, iso
@@ -644,83 +644,152 @@ def _comentan(conn, *usuarios, hace_min=10):
         meter_comentario(conn, f"c-{u}", u, hace_min=hace_min)
 
 
-def test_tres_privados_que_no_llegan_paran_los_privados_24_h_y_se_contesta_en_publico(entorno):
+USUARIOS_10 = [f"u{i:02d}" for i in range(10)]
+
+
+def _dm_fallos(conn, n, momento, desde=0, resultado="dudoso"):
+    with conn:
+        for i in range(n):
+            conn.execute("INSERT INTO acciones (tipo, comentario_id, resultado, hecho_en) VALUES ('dm', ?, ?, ?)",
+                         (f"x{desde + i}", resultado, iso(momento)))
+
+
+def test_diez_privados_que_no_llegan_paran_los_privados_1_h_y_se_contesta_en_publico(entorno):
     """Visto con TikTok real (26 nov): tras varios privados rechazados, TikTok rechazaba todos los siguientes y cada
-    intento alargaba el castigo. Tras 3 seguidos que no llegan, no se intenta ninguno más en 24 h."""
+    intento alargaba el castigo. 29 nov (decisión del usuario): tras 10 seguidos que no llegan, primer aviso: 1 h
+    sin privados (después 4 h y 24 h si se repite)."""
     conn, p, r, ej = entorno
     config.guardar(conn, "modo_publica", "todos")
     p.envio = "dudoso"
-    _comentan(conn, "ana", "bea", "carla", "dani", "eva")
+    _comentan(conn, *USUARIOS_10, "dani", "eva")
     avisos = []
-    for _ in range(30):
+    for _ in range(60):
         paso = ej.paso(AHORA)
         if paso.freno is not None:
             avisos.append(paso.freno)
         if not paso.trabajo:
             break
-    assert [u for u, *_ in p.envios] == ["ana", "bea", "carla"]  # dani y eva: sin intento de privado
-    assert len(avisos) == 1 and avisos[0].alerta and "pausa de 24 h" in avisos[0].alerta.asunto
-    assert avisos[0].hasta == AHORA + timedelta(hours=24)
-    for u in ("dani", "eva"):  # igual que si TikTok no lo hubiera dejado pasar: público y, si escribe, el enlace
+    intentados = [u for u, *_ in p.envios]
+    assert len(intentados) == 10
+    sin_intento = sorted(set(USUARIOS_10 + ["dani", "eva"]) - set(intentados))
+    assert len(sin_intento) == 2  # los dos últimos de la cola: sin intento de privado
+    assert len(avisos) == 1 and avisos[0].alerta and "pausa de 1 h" in avisos[0].alerta.asunto
+    assert "10 mensajes privados seguidos" in avisos[0].alerta.cuerpo
+    assert avisos[0].hasta == AHORA + timedelta(hours=1)
+    for u in sin_intento:  # igual que si TikTok no lo hubiera dejado pasar: público y, si escribe, el enlace
         assert estado(conn, f"c-{u}") == "completado_cerrado"
         k = contacto(conn, u)
         assert k["contactado"] == 1 and k["resultado"] == "dm_no_entregado" and k["etapa"] == "A"
-    assert len(p.respuestas) == 5  # todos reciben su respuesta pública
-    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'pausa_privados'").fetchone()[0] == 1
+    assert len(p.respuestas) == 12  # todos reciben su respuesta pública
+    ev = conn.execute("SELECT detalle FROM eventos WHERE tipo = 'pausa_privados'").fetchall()
+    assert len(ev) == 1 and "Aviso 1" in ev[0][0] and "1 h" in ev[0][0]
+    # Cada privado que no llega queda en el registro (para el panel de administración).
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'privado_no_llego'").fetchone()[0] == 10
 
 
-def test_pasadas_24_h_se_prueba_un_privado_y_si_llega_todo_sigue_normal(entorno):
+def test_nueve_privados_que_no_llegan_todavia_no_paran(conn):
+    from bot import reglas
+    _dm_fallos(conn, 9, AHORA)
+    assert reglas.privados_en_pausa(conn, AHORA) is None
+    _dm_fallos(conn, 1, AHORA, desde=9)
+    assert reglas.privados_en_pausa(conn, AHORA) == AHORA + timedelta(hours=1)
+
+
+def test_escalera_de_pausas_1_h_4_h_24_h_y_se_queda_en_24_h(conn):
+    """Tras cada pausa se prueba UN privado: si tampoco llega es otro aviso y sube un escalón (sin esperar a 10)."""
+    from bot import reglas
+    _dm_fallos(conn, 10, AHORA)
+    p = reglas.pausa_privados(conn, AHORA)
+    assert (p.nivel, p.hasta) == (1, AHORA + timedelta(hours=1))
+    t2 = AHORA + timedelta(hours=1, minutes=1)
+    _dm_fallos(conn, 1, t2, desde=10)
+    p = reglas.pausa_privados(conn, t2)
+    assert (p.nivel, p.hasta) == (2, t2 + timedelta(hours=4))
+    t3 = t2 + timedelta(hours=4, minutes=1)
+    _dm_fallos(conn, 1, t3, desde=11)
+    p = reglas.pausa_privados(conn, t3)
+    assert (p.nivel, p.hasta) == (3, t3 + timedelta(hours=24))
+    t4 = t3 + timedelta(hours=24, minutes=1)
+    _dm_fallos(conn, 1, t4, desde=12)
+    p = reglas.pausa_privados(conn, t4)
+    assert (p.nivel, p.hasta) == (4, t4 + timedelta(hours=24))  # tope: 24 h
+    assert reglas.privados_en_pausa(conn, t4 + timedelta(hours=24, minutes=1)) is None
+
+
+def test_un_privado_que_llega_vuelve_la_escalera_a_1_h(conn):
+    from bot import reglas
+    _dm_fallos(conn, 10, AHORA)
+    t2 = AHORA + timedelta(hours=2)
+    _dm_fallos(conn, 1, t2, desde=10)
+    assert reglas.pausa_privados(conn, t2).nivel == 2
+    t3 = t2 + timedelta(hours=5)
+    _dm_fallos(conn, 1, t3, desde=11, resultado="ok")
+    assert reglas.privados_en_pausa(conn, t3) is None
+    _dm_fallos(conn, 9, t3, desde=12)
+    assert reglas.privados_en_pausa(conn, t3) is None  # vuelve a hacer falta 10 seguidos
+    _dm_fallos(conn, 1, t3, desde=21)
+    p = reglas.pausa_privados(conn, t3)
+    assert (p.nivel, p.hasta) == (1, t3 + timedelta(hours=1))
+
+
+def test_pasada_la_pausa_se_prueba_un_privado_y_si_llega_todo_sigue_normal(entorno):
     conn, p, r, ej = entorno
     config.guardar(conn, "modo_publica", "todos")
     p.envio = "dudoso"
-    _comentan(conn, "ana", "bea", "carla")
+    _comentan(conn, *USUARIOS_10)
     hasta_parar(ej)
-    assert len(p.envios) == 3
-    luego = AHORA + timedelta(hours=24, minutes=1)
+    assert len(p.envios) == 10
+    luego = AHORA + timedelta(hours=1, minutes=1)
     p.envio = "enviado"
     _comentan(conn, "fer", "gus", hace_min=0)
     with conn:  # comentan justo antes de «luego» (si no, caducarían por antiguos en algunos ajustes)
         conn.execute("UPDATE comentarios SET comentado_en = ? WHERE id IN ('c-fer', 'c-gus')", (iso(luego - timedelta(minutes=5)),))
     hasta_parar(ej, luego)
-    assert [u for u, *_ in p.envios][3:] == ["fer", "gus"]
+    assert [u for u, *_ in p.envios][10:] == ["fer", "gus"]
     assert contacto(conn, "fer")["resultado"] == "dm_enviado" and contacto(conn, "gus")["resultado"] == "dm_enviado"
+    # La vuelta a la normalidad también queda registrada (una vez).
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'pausa_privados_fin'").fetchone()[0] == 1
 
 
-def test_si_la_prueba_tras_la_pausa_tampoco_llega_otra_pausa_de_24_h(entorno):
+def test_si_la_prueba_tras_la_pausa_tampoco_llega_pausa_de_4_h(entorno):
     conn, p, r, ej = entorno
     p.envio = "dudoso"
-    _comentan(conn, "ana", "bea", "carla")
+    _comentan(conn, *USUARIOS_10)
     hasta_parar(ej)
-    luego = AHORA + timedelta(hours=25)
+    luego = AHORA + timedelta(hours=2)
     _comentan(conn, "fer", "gus", hace_min=0)
     with conn:
         conn.execute("UPDATE comentarios SET comentado_en = ? WHERE id IN ('c-fer', 'c-gus')", (iso(luego - timedelta(minutes=5)),))
-    hasta_parar(ej, luego)
-    assert [u for u, *_ in p.envios] == ["ana", "bea", "carla", "fer"]  # gus ya no: una sola prueba
+    avisos = []
+    for _ in range(30):
+        paso = ej.paso(luego)
+        if paso.freno is not None:
+            avisos.append(paso.freno)
+        if not paso.trabajo:
+            break
+    assert [u for u, *_ in p.envios][10:] == ["fer"]  # gus ya no: una sola prueba
     from bot import reglas
-    assert reglas.privados_en_pausa(conn, luego) == luego + timedelta(hours=24)
+    assert reglas.privados_en_pausa(conn, luego) == luego + timedelta(hours=4)
+    assert len(avisos) == 1 and "pausa de 4 h" in avisos[0].alerta.asunto
 
 
 def test_un_privado_que_si_llega_en_medio_no_cuenta_para_la_pausa(entorno):
     conn, p, r, ej = entorno
     from bot import reglas
-    with conn:
-        for i, res in enumerate(["dudoso", "dudoso", "ok", "dudoso", "dudoso"]):
-            conn.execute("INSERT INTO acciones (tipo, comentario_id, resultado, hecho_en) VALUES ('dm', ?, ?, ?)",
-                         (f"x{i}", res, iso(AHORA)))
-        # Un «no llegó» de una respuesta en la conversación (sin comentario) no cuenta: esa persona escribió primero.
+    _dm_fallos(conn, 5, AHORA)
+    _dm_fallos(conn, 1, AHORA, desde=5, resultado="ok")
+    _dm_fallos(conn, 9, AHORA, desde=6)
+    with conn:  # Un «no llegó» de una respuesta en la conversación (sin comentario) no cuenta: esa persona escribió primero.
         conn.execute("INSERT INTO acciones (tipo, resultado, hecho_en) VALUES ('dm', 'dudoso', ?)", (iso(AHORA),))
     assert reglas.privados_en_pausa(conn, AHORA) is None
-    with conn:
-        conn.execute("INSERT INTO acciones (tipo, comentario_id, resultado, hecho_en) VALUES ('dm', 'x9', 'dudoso', ?)",
-                     (iso(AHORA),))
-    assert reglas.privados_en_pausa(conn, AHORA) == AHORA + timedelta(hours=24)
+    _dm_fallos(conn, 1, AHORA, desde=15)
+    assert reglas.privados_en_pausa(conn, AHORA) == AHORA + timedelta(hours=1)
 
 
 def test_en_pausa_quien_ya_tenia_el_enlace_y_comenta_en_otro_reel_no_recibe_otro_intento(entorno):
     conn, p, r, ej = entorno
     with conn:
-        for i in range(3):
+        for i in range(reglas.NO_LLEGAN_SEGUIDOS):
             conn.execute("INSERT INTO acciones (tipo, comentario_id, resultado, hecho_en) VALUES ('dm', ?, 'dudoso', ?)",
                          (f"x{i}", iso(AHORA)))
     meter_comentario(conn, "viejo", "ana", reel="r1", estado="completado", hace_min=3 * 24 * 60)
@@ -737,7 +806,7 @@ def test_en_pausa_quien_ya_tenia_el_enlace_y_comenta_en_otro_reel_no_recibe_otro
 def test_en_pausa_la_bienvenida_a_seguidores_espera(entorno):
     conn, p, r, ej = entorno
     with conn:
-        for i in range(3):
+        for i in range(reglas.NO_LLEGAN_SEGUIDOS):
             conn.execute("INSERT INTO acciones (tipo, comentario_id, resultado, hecho_en) VALUES ('dm', ?, 'dudoso', ?)",
                          (f"x{i}", iso(AHORA)))
         conn.execute("INSERT INTO contactos (user_id, usuario, etapa) VALUES ('u:nuevo', 'nuevo', 'A')")
@@ -866,7 +935,7 @@ def test_en_pausa_de_privados_a_quien_no_le_llego_y_comenta_en_otro_reel_se_le_c
     conn, p, r, ej = entorno
     config.guardar(conn, "modo_publica", "todos")
     with conn:
-        for i in range(3):
+        for i in range(reglas.NO_LLEGAN_SEGUIDOS):
             conn.execute("INSERT INTO acciones (tipo, comentario_id, resultado, hecho_en) VALUES ('dm', ?, 'dudoso', ?)",
                          (f"x{i}", iso(AHORA)))
     _no_le_llego(conn, "persona.dos")
@@ -889,7 +958,7 @@ def test_en_el_mismo_reel_sigue_la_respuesta_publica_como_mucho_una_vez_al_dia(e
 
 def test_rechazo_7195_pausa_los_privados_al_primero_y_se_contesta_en_publico(entorno):
     """27 nov: si TikTok contesta 7195 («no se envió para proteger nuestra comunidad»), no hace falta esperar a 3
-    rechazos: cada intento más alarga el castigo. Pausa de 24 h ya, aviso por correo, y todos reciben su
+    rechazos: cada intento más alarga el castigo. Pausa ya (primer escalón: 1 h), aviso por correo, y todos reciben su
     respuesta pública (D47). La persona queda «no le llegó» para recibir el enlace si escribe."""
     conn, p, r, ej = entorno
     from bot import reglas
@@ -904,8 +973,8 @@ def test_rechazo_7195_pausa_los_privados_al_primero_y_se_contesta_en_publico(ent
         if not paso.trabajo:
             break
     assert [u for u, *_ in p.envios] == ["ana"]  # un solo intento
-    assert reglas.privados_en_pausa(conn, AHORA) == AHORA + timedelta(hours=24)
-    assert len(avisos) == 1 and "pausa de 24 h" in avisos[0].alerta.asunto
+    assert reglas.privados_en_pausa(conn, AHORA) == AHORA + timedelta(hours=1)
+    assert len(avisos) == 1 and "pausa de 1 h" in avisos[0].alerta.asunto
     assert "7195" in avisos[0].alerta.cuerpo or "proteger" in avisos[0].alerta.cuerpo
     assert len(p.respuestas) == 3
     for u in ("ana", "bea", "carla"):
@@ -994,10 +1063,10 @@ def test_acciones_aviso_de_antes_siguen_contando_para_la_pausa(entorno):
     conn, p, r, ej = entorno
     from bot import reglas
     with conn:
-        for i, res in enumerate(["dudoso", "aviso", "dudoso"]):
+        for i, res in enumerate(["dudoso", "aviso"] * 5):
             conn.execute("INSERT INTO acciones (tipo, comentario_id, resultado, hecho_en) VALUES ('dm', ?, ?, ?)",
                          (f"x{i}", res, iso(AHORA)))
-    assert reglas.privados_en_pausa(conn, AHORA) == AHORA + timedelta(hours=24)
+    assert reglas.privados_en_pausa(conn, AHORA) == AHORA + timedelta(hours=1)
 
 
 # ---------------------------------------------------------------- auditoría 28 nov

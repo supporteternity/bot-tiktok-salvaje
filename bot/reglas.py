@@ -17,6 +17,7 @@ from __future__ import annotations
 import sqlite3
 import unicodedata
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from bot import config, db
@@ -73,28 +74,84 @@ ESPERA_OTRO_REEL = timedelta(hours=24)
 
 # Freno de privados (27 nov). Visto con TikTok real (26 nov): tras varios privados rechazados («no se envió para
 # proteger nuestra comunidad»), TikTok siguió rechazando todos los siguientes, y cada intento alargaba el castigo.
-# Si los últimos NO_LLEGAN_SEGUIDOS privados a gente que comentó no llegaron, no se intenta ninguno durante
-# PAUSA_PRIVADOS (contadas desde el último): se contesta solo en público y, si la persona escribe, recibe el enlace
-# en esa conversación (D47). Pasado ese tiempo se prueba con uno: si llega, todo sigue normal; si no, otras 24 h.
-NO_LLEGAN_SEGUIDOS = 3
-PAUSA_PRIVADOS = timedelta(hours=24)
+# Si los últimos NO_LLEGAN_SEGUIDOS privados a gente que comentó no llegaron, no se intenta ninguno durante un
+# tiempo (contado desde el último): se contesta solo en público y, si la persona escribe, recibe el enlace
+# en esa conversación (D47).
+# 29 nov (decisión del usuario): el primer aviso salta con 10 seguidos (antes 3) y las pausas suben por escalones:
+# 1.er aviso 1 h, 2.º 4 h, 3.º y siguientes 24 h. Pasada una pausa se prueba UN privado: si tampoco llega, es otro
+# aviso (sube un escalón sin esperar a 10, porque cada intento rechazado alarga el castigo). Cuando un privado llega,
+# la escalera vuelve a empezar. Un rechazo 7195 es un aviso al primero, en el escalón que toque.
+NO_LLEGAN_SEGUIDOS = 10
+PAUSAS_PRIVADOS = (timedelta(hours=1), timedelta(hours=4), timedelta(hours=24))
+
+
+@dataclass(frozen=True)
+class PausaPrivados:
+    hasta: datetime
+    nivel: int  # 1, 2, 3… (aviso n.º desde el último privado que llegó)
+    duracion: timedelta
+    rechazo: bool  # la disparó un rechazo 7195 (si no, privados que no llegaron)
+
+
+def duracion_pausa(nivel: int) -> timedelta:
+    return PAUSAS_PRIVADOS[min(nivel, len(PAUSAS_PRIVADOS)) - 1]
+
+
+def texto_duracion(d: timedelta) -> str:
+    return f"{int(d.total_seconds() // 3600)} h"
+
+
+def ultima_pausa_privados(conn: sqlite3.Connection) -> PausaPrivados | None:
+    """La última pausa desde el último privado que llegó (vigente o ya pasada); None si no hubo ninguna.
+
+    Se recorre lo que pasó después de ese privado: privados a quien comentó que no llegaron («dudoso», o «aviso»
+    de la versión D65) y rechazos 7195 (eventos `privado_rechazado`). Los mensajes a mano y las respuestas en la
+    conversación (sin comentario) no cuentan."""
+    ok = conn.execute("SELECT id, hecho_en FROM acciones WHERE tipo = 'dm' AND comentario_id IS NOT NULL "
+                      "AND resultado = 'ok' ORDER BY id DESC LIMIT 1").fetchone()
+    desde_id, desde = (ok[0], ok[1]) if ok else (0, "")
+    rechazos = [f[0] for f in conn.execute(
+        "SELECT creado_en FROM eventos WHERE tipo = 'privado_rechazado' AND creado_en > ? ORDER BY id", (desde,))]
+    # El rechazo también deja su acción «dudoso» con la misma hora: se cuenta una vez, como rechazo.
+    sueltos = list(rechazos)
+    linea = [(_fecha(t), True) for t in rechazos]
+    for (t,) in conn.execute("SELECT hecho_en FROM acciones WHERE tipo = 'dm' AND comentario_id IS NOT NULL "
+                             "AND resultado IN ('dudoso', 'aviso') AND id > ? ORDER BY id", (desde_id,)):
+        if t in sueltos:
+            sueltos.remove(t)
+            continue
+        linea.append((_fecha(t), False))
+    linea.sort(key=lambda x: x[0])
+    pausa, seguidos = None, 0
+    for momento, rechazo in linea:
+        if pausa and momento < pausa.hasta:
+            continue  # durante una pausa no se intentan (no debería haber nada)
+        seguidos += 1
+        if rechazo or pausa or seguidos >= NO_LLEGAN_SEGUIDOS:
+            nivel = pausa.nivel + 1 if pausa else 1
+            d = duracion_pausa(nivel)
+            pausa, seguidos = PausaPrivados(momento + d, nivel, d, rechazo), 0
+    return pausa
+
+
+def pausa_privados(conn: sqlite3.Connection, ahora: datetime) -> PausaPrivados | None:
+    """La pausa de privados vigente ahora (None = se pueden intentar)."""
+    pausa = ultima_pausa_privados(conn)
+    return pausa if pausa and ahora < pausa.hasta else None
 
 
 def privados_en_pausa(conn: sqlite3.Connection, ahora: datetime) -> datetime | None:
     """Hasta cuándo no se intentan privados a quien comenta (None = se pueden intentar)."""
-    candidatas = []
-    # 27 nov: TikTok contestó 7195 («no se envió para proteger nuestra comunidad»): pausa ya, desde ese rechazo.
-    rechazo = conn.execute("SELECT creado_en FROM eventos WHERE tipo = 'privado_rechazado' ORDER BY id DESC LIMIT 1").fetchone()
-    if rechazo:
-        candidatas.append(_fecha(rechazo[0]) + PAUSA_PRIVADOS)
-    filas = conn.execute(
-        "SELECT resultado, hecho_en FROM acciones WHERE tipo = 'dm' AND comentario_id IS NOT NULL "
-        "AND resultado IN ('ok', 'dudoso', 'aviso') ORDER BY id DESC LIMIT ?", (NO_LLEGAN_SEGUIDOS,)).fetchall()
-    # «aviso»: acciones de la versión D65 (aviso desconocido = «no llegó»). Desde D67 el bot se para y ya no las crea.
-    if len(filas) == NO_LLEGAN_SEGUIDOS and all(f[0] in ("dudoso", "aviso") for f in filas):
-        candidatas.append(_fecha(filas[0][1]) + PAUSA_PRIVADOS)
-    hasta = max(candidatas, default=None)
-    return hasta if hasta and ahora < hasta else None
+    pausa = pausa_privados(conn, ahora)
+    return pausa.hasta if pausa else None
+
+
+def privados_seguidos_sin_llegar(conn: sqlite3.Connection) -> int:
+    """Cuántos privados seguidos a quien comentó no llegaron desde el último que sí (para el registro)."""
+    ok = conn.execute("SELECT COALESCE(MAX(id), 0) FROM acciones WHERE tipo = 'dm' AND comentario_id IS NOT NULL "
+                      "AND resultado = 'ok'").fetchone()[0]
+    return conn.execute("SELECT COUNT(*) FROM acciones WHERE tipo = 'dm' AND comentario_id IS NOT NULL "
+                        "AND resultado IN ('dudoso', 'aviso') AND id > ?", (ok,)).fetchone()[0]
 
 
 def reel_nuevo(conn: sqlite3.Connection, c: sqlite3.Row, ahora: datetime) -> bool:
