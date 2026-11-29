@@ -69,6 +69,7 @@ Mientras no conectes la cuenta, el panel dice **«Falta conectar tu cuenta de Ti
 **La ventana del bot se abre minimizada.** Cuando el bot arranca, su Chrome se queda minimizado en el Dock (Mac, icono «Google Chrome for Testing») o en la barra de tareas (Windows) y trabaja igual. Puedes usar la computadora y tu propio Chrome con normalidad.
 - Si quieres ver qué hace, haz clic en ese Chrome del Dock o de la barra de tareas. Mirar no le molesta; solo no escribas ni hagas clic dentro de la página.
 - Puedes volver a minimizarla cuando quieras. **No la cierres**: si se cierra, el bot se vuelve a abrir solo en un minuto, pero pierde lo que estaba haciendo en ese momento.
+- Si el bot se queda **trabado** (abierto, pero 10 minutos sin avanzar), se cierra y se vuelve a abrir solo, con su Chrome. No se repite ningún mensaje: si estaba a mitad de uno, al volver mira en el chat si salió.
 - La pantalla se puede apagar. Lo que no puede es **dormirse la computadora**. En una laptop, **no cierres la tapa** (salvo que tenga un monitor conectado).
 
 ## 4. El panel
@@ -81,7 +82,7 @@ Abre **«Panel del bot»** (o ve a `http://127.0.0.1:8765` en tu navegador) y en
 
 ![Inicio del panel](docs/capturas/panel-inicio.png)
 
-- **Estado:** *Trabajando*, *Descansando*, *En pausa*, *Frenado por TikTok* (con la hora a la que sigue), *Necesita a una persona*, *Sesión de TikTok cerrada* o *El bot no responde* (lleva más de 10 minutos sin dar señal de vida: la computadora está dormida o apagada, o el bot se cerró). Cada estado tiene su color y su icono, y debajo dice **qué tienes que hacer tú** (casi siempre, nada). La página se actualiza sola cada 20 segundos.
+- **Estado:** *Trabajando*, *Descansando*, *En pausa*, *Frenado por TikTok* (con la hora a la que sigue), *Sin internet* (la computadora perdió la conexión: el bot no toca TikTok, mira cada minuto y sigue solo cuando vuelve; no cuenta como fallo del bot), *Necesita a una persona*, *Sesión de TikTok cerrada* o *El bot no responde* (lleva más de 10 minutos sin dar señal de vida: la computadora está dormida o apagada, o el bot se cerró). Cada estado tiene su color y su icono, y debajo dice **qué tienes que hacer tú** (casi siempre, nada). La página se actualiza sola cada 20 segundos.
 - **Antes de que el bot pueda trabajar:** mientras falte algo (el correo de alertas, la landing o algún texto necesario), Inicio muestra una lista con lo que falta y un botón para ir a cada sitio. Cuando está todo, desaparece.
 - **Pausar / Reanudar:** para el bot **un rato** (sigue abierto, con su ventana de Chrome) o lo pone en marcha. «Reanudar» también es el botón que hay que pulsar después de resolver un captcha o de volver a iniciar sesión.
 - **Apagar el bot / Encender:** «Apagar el bot» (debajo de Pausar, pide confirmación) lo apaga **del todo**: cierra su ventana de Chrome, deja de escribir y la computadora ya puede dormir. **Sigue apagado aunque reinicies la computadora.** Los comentarios nuevos se quedan esperando y se atienden al pulsar **«Encender»**. El panel sigue disponible para volver a encenderlo. No cierres la ventana de Chrome del bot a mano para apagarlo: el sistema la vuelve a abrir.
@@ -166,6 +167,7 @@ Todos llegan de **«Bot de TikTok»** y el asunto empieza con un color, para enc
 | 🟡 **Frenado por TikTok, vuelve solo…** | TikTok avisó de ir rápido. El bot baja el ritmo y espera 24 h (48 h si se repite). | Nada; vuelve solo. Si soporte ve en la captura que TikTok no avisó de nada (falsa alarma), lo quita con **«Quitar el freno (solo soporte)»** y su clave (ver *Para desarrollo*). |
 | 🟡 **TikTok no deja pasar los mensajes privados: pausa de 24 h** | TikTok no dejó pasar 3 privados seguidos (o rechazó uno «para proteger nuestra comunidad»). Durante 24 h el bot solo contesta en público (invitando a escribir) y a quien escribe le manda el enlace. | Nada. Si llega varios días seguidos, avisa a soporte. |
 | 🟡 **Pausa de 30 min por errores** | Falló varias veces seguidas y descansa. | Nada. Si llegan varios el mismo día, avisa a soporte. |
+| 🟡 **Estuvo N sin internet: ya sigue solo** | La computadora se quedó 30 minutos o más sin internet. Mientras tanto el bot no hizo nada y los comentarios esperaron en la cola. | Nada. Si pasa a menudo, revisa el wifi y que la computadora no se duerma. |
 | 🟡 **N personas esperan respuesta** | Entran más comentarios de los que se pueden atender. | Opcional: elegir una velocidad más rápida en *Inicio* (más riesgo) o limitar los días de antigüedad en *Ajustes*. |
 | 🔴 **Te necesita: TikTok pide un captcha / verificar la cuenta** | El bot no lo resuelve solo. | Abre la ventana de Chrome del bot, resuélvelo tú y pulsa **Reanudar** en el panel. |
 | 🔴 **Te necesita: TikTok puso un aviso que el bot no conoce** | Debajo de un mensaje privado salió un aviso nuevo de TikTok. Puede hablar de la persona o de tu cuenta, así que el bot se paró. | Mira la captura que va en el correo. Si el aviso habla de la otra persona (no recibe mensajes, privacidad…), pulsa **Reanudar**. Si habla de tu cuenta (bloqueo, límite, normas), no reanudes: espera un día y avisa a soporte. |
@@ -176,6 +178,8 @@ Todos llegan de **«Bot de TikTok»** y el asunto empieza con un color, para enc
 | 🔴 **Te necesita: falta configurar algo en el panel** | Por ejemplo, no hay textos o falta el enlace de tu página. | Abre el panel: en Inicio está la lista de lo que falta. |
 | 🔴 **No responde desde hace N min** | El bot no da señales de vida. | Comprueba que la computadora está encendida, despierta y con internet, y que Chrome del bot sigue abierto. Si no se arregla, reiníciala. |
 | 🟠 **La revisión diaria de pantallas falló** | TikTok cambió algo en su página. | Avisa a soporte. |
+| 🟠 **El mismo fallo se repitió N veces: avisa a soporte** | El mismo fallo (por ejemplo, «No aparece el botón Mensaje») salió 5 veces en un día. El bot sigue trabajando, pero suele ser que TikTok cambió esa página. Lleva la captura de la última vez. | Reenvía el correo a soporte. |
+| 🟠 **El bot se trabó N veces hoy y se reinició solo** | Se quedó trabado 3 veces en un día. Cada vez se reinició solo y sigue trabajando, pero algo no va bien. | Reenvía el correo a soporte. |
 
 Al final de algunos correos hay un «Detalle técnico (para soporte)»: no hace falta entenderlo, solo reenviarlo si soporte lo pide.
 

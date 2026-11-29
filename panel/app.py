@@ -10,6 +10,7 @@ import csv
 import hashlib
 import hmac
 import io
+import logging
 import secrets
 import sqlite3
 import sys
@@ -26,8 +27,10 @@ from fastapi.templating import Jinja2Templates
 import re
 
 from bot import alertas, config, db, reglas, ritmo, textos, cuenta, navegador, instalador
-from bot.freno import Freno
+from bot.freno import MODOS_PARADO, Freno
 from bot.ritmo import NIVELES, ZONA, _fecha, iso
+
+log = logging.getLogger("panel")
 
 AQUI = Path(__file__).resolve().parent
 plantillas = Jinja2Templates(directory=str(AQUI / "plantillas"))
@@ -70,6 +73,7 @@ SQL_ATENDER_UNO = (f"{SQL_ATENDER} AND c.id = (SELECT c2.id FROM comentarios c2 
                    f"AND {_sql_atender('c2')} ORDER BY c2.comentado_en DESC, c2.id DESC LIMIT 1)")
 NOMBRES_MODO = {
     "activo": "Activo", "pausado": "En pausa", "descansando": "Descansando", "frenado": "Frenado por TikTok",
+    "sin_internet": "Sin internet",
     "parado_revision": "Necesita a una persona", "sesion_cerrada": "Sesión cerrada: hay que iniciar sesión",
     "sin_cuenta": "Falta conectar la cuenta de TikTok", "falta_configurar": "Le falta algo para trabajar",
 }
@@ -241,7 +245,7 @@ def crear_app() -> FastAPI:
             datos.setdefault("cuenta_listo", request.query_params.get("cuenta") == "listo")
         fila = conn.execute("SELECT modo, ultimo_latido FROM estado_bot WHERE id = 1").fetchone()
         sin_senal = bool(fila) and (not fila[1] or (ahora() - _fecha(fila[1])).total_seconds() > MIN_SIN_SENAL * 60)
-        cabecera = {"modo_bot": fila[0] if fila else None, "pausado_bot": config.leer(conn, "orden_pausa"),
+        cabecera = {"modo_bot": ("apagado" if config.leer(conn, "apagado") else fila[0]) if fila else None, "pausado_bot": config.leer(conn, "orden_pausa"),
                     "sin_senal_bot": sin_senal}
         return plantillas.TemplateResponse(
             request, nombre, {"modo_prueba": modo_prueba, "seccion": nombre.split(".")[0], **cabecera, **datos},
@@ -319,7 +323,9 @@ def crear_app() -> FastAPI:
 
     def resumen(conn: sqlite3.Connection, momento: datetime) -> dict:
         cfg = config.leer_todo(conn)
-        estado = conn.execute("SELECT * FROM estado_bot WHERE id = 1").fetchone()
+        estado = dict(conn.execute("SELECT * FROM estado_bot WHERE id = 1").fetchone())
+        if cfg["apagado"]:  # apagado manda en lo que se ve; el freno o la parada de debajo siguen al encender
+            estado["modo"] = "apagado"
         # Quien aún no ha recibido su mensaje: en cola, enviándose ahora o esperando un reintento.
         cola = conn.execute(f"SELECT COUNT(*) FROM comentarios WHERE estado IN {SIN_MENSAJE}").fetchone()[0]
         historico = conn.execute("SELECT COUNT(*) FROM comentarios WHERE estado = 'historico'").fetchone()[0]
@@ -432,7 +438,8 @@ def crear_app() -> FastAPI:
         """Apaga el bot del todo: cierra su Chrome, deja dormir la computadora y sigue apagado al reiniciar."""
         config.guardar(conn, "apagado", True)
         with conn:
-            conn.execute("UPDATE estado_bot SET modo = 'apagado', mensaje = 'Apagado desde el panel' WHERE id = 1")
+            conn.execute(f"UPDATE estado_bot SET modo = 'apagado', mensaje = 'Apagado desde el panel' WHERE id = 1 "
+                         f"AND modo NOT IN {MODOS_PARADO}")  # un freno o una parada siguen ahí al encender
             conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('apagado', 'apagado desde el panel', ?)",
                          (iso(ahora()),))
         _reiniciar_bot()
@@ -443,8 +450,9 @@ def crear_app() -> FastAPI:
         config.guardar(conn, "apagado", False)
         config.guardar(conn, "orden_pausa", False)
         with conn:
-            conn.execute("UPDATE estado_bot SET modo = 'activo', mensaje = 'Encendiendo', ultimo_latido = ? WHERE id = 1",
-                         (iso(ahora()),))
+            conn.execute("UPDATE estado_bot SET ultimo_latido = ? WHERE id = 1", (iso(ahora()),))
+            conn.execute(f"UPDATE estado_bot SET modo = 'activo', mensaje = 'Encendiendo' WHERE id = 1 "
+                         f"AND modo NOT IN {MODOS_PARADO}")
             conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('encendido', 'encendido desde el panel', ?)",
                          (iso(ahora()),))
         _reiniciar_bot()
@@ -568,13 +576,17 @@ def crear_app() -> FastAPI:
     def _numero_en_publico(tipo: str, contenido: str) -> bool:
         return textos.numero_en_publico(tipo, contenido)
 
+    def _sin_cr(contenido: str) -> str:
+        """El navegador manda cada salto de línea como CR+LF: se guarda solo LF (un CR tecleado sería Intro)."""
+        return contenido.replace("\r\n", "\n").replace("\r", "\n").strip()
+
     @app.post("/textos/nuevo")
     def nuevo_texto(tipo: str = Form(...), contenido: str = Form(...), conn=Depends(conexion)):
         if tipo in TIPOS_TEXTO and contenido.strip():
             if _numero_en_publico(tipo, contenido):  # D44
                 return RedirectResponse(f"/textos?error=numero#grupo-{tipo}", status_code=303)
             with conn:
-                conn.execute("INSERT INTO textos (tipo, contenido) VALUES (?, ?)", (tipo, contenido.strip()))
+                conn.execute("INSERT INTO textos (tipo, contenido) VALUES (?, ?)", (tipo, _sin_cr(contenido)))
         return RedirectResponse(f"/textos#grupo-{tipo}", status_code=303)
 
     @app.post("/textos/{texto_id}")
@@ -586,7 +598,7 @@ def crear_app() -> FastAPI:
                 return RedirectResponse(f"/textos?error=numero#grupo-{tipo}", status_code=303)
             with conn:
                 conn.execute("UPDATE textos SET contenido = ?, activo = ? WHERE id = ?",
-                             (contenido.strip(), 1 if activo == "1" else 0, texto_id))
+                             (_sin_cr(contenido), 1 if activo == "1" else 0, texto_id))
         return RedirectResponse(f"/textos#grupo-{tipo}" if tipo else "/textos", status_code=303)
 
     # ------------------------------------------------------------ ajustes
@@ -752,7 +764,9 @@ def crear_app() -> FastAPI:
         if estado == PENDIENTES:  # quien aún no ha recibido su mensaje, en el orden en que llegó
             sql += f" WHERE c.estado IN {SIN_MENSAJE} ORDER BY c.comentado_en ASC"
         elif estado == ATENDER:  # a quien el bot no pudo escribir: lo más reciente arriba
-            sql += f" WHERE {SQL_ATENDER_UNO} ORDER BY c.comentado_en DESC"
+            # Los mismos 7 días que cuenta Inicio («N personas necesitan atención (últimos 7 días)»).
+            sql += f" WHERE {SQL_ATENDER_UNO} AND c.comentado_en >= ? ORDER BY c.comentado_en DESC"
+            params.append((ahora() - timedelta(days=7)).isoformat(timespec="seconds"))
         else:
             if estado:
                 sql += " WHERE c.estado = ?"
@@ -791,6 +805,7 @@ def crear_app() -> FastAPI:
         modo = (conn.execute("SELECT modo FROM estado_bot WHERE id = 1").fetchone() or [""])[0]
         espera = ("El bot está en pausa: saldrá cuando pulses «Reanudar»." if cfg["orden_pausa"] or modo == "pausado" else
                   "El bot está apagado: saldrá cuando lo enciendas." if cfg["apagado"] else
+                  "El bot está sin internet: saldrá cuando vuelva la conexión." if modo == "sin_internet" else
                   "El bot está frenado o necesita a una persona: saldrá cuando vuelva a trabajar."
                   if modo in ("frenado", "parado_revision", "sesion_cerrada") else "")
         filas = filas_registro(conn, estado or None)
@@ -876,11 +891,12 @@ def crear_app() -> FastAPI:
 
     # ------------------------------------------------------------ leads (§17, D38–D39)
 
-    def filas_leads(conn: sqlite3.Connection, filtro: str) -> list[sqlite3.Row]:
+    def filas_leads(conn: sqlite3.Connection, filtro: str, limite: int | None = 1000) -> list[sqlite3.Row]:
+        """`limite`: la página enseña los 1000 últimos; el archivo para Excel los lleva todos (limite=None)."""
         donde = {"sin_hablar": " WHERE l.hablado_en IS NULL", "hablados": " WHERE l.hablado_en IS NOT NULL"}.get(filtro, "")
         return conn.execute(
             "SELECT l.*, r.url AS video_url FROM leads l LEFT JOIN reels r ON r.id = l.reel_id" + donde +
-            " ORDER BY l.creado_en DESC LIMIT 1000").fetchall()
+            " ORDER BY l.creado_en DESC" + (f" LIMIT {int(limite)}" if limite else "")).fetchall()
 
     @app.get("/leads", response_class=HTMLResponse)
     def ver_leads(request: Request, filtro: str = "", conn=Depends(conexion)):
@@ -927,7 +943,7 @@ def crear_app() -> FastAPI:
         w = csv.writer(salida)
         campos = ("creado_en", "usuario", "nombre", "telefono", "video_url", "palabra_clave", "hablado_en", "vendedor")
         w.writerow(["fecha", "usuario_tiktok", "nombre", "telefono", "video", "palabra_clave", "ya_hablado", "vendedor"])
-        for f in filas_leads(conn, filtro):
+        for f in filas_leads(conn, filtro, limite=None):
             w.writerow([_celda(("@" + f[k]) if k == "usuario" else f[k]) for k in campos])
         return Response("\ufeff" + salida.getvalue(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="leads-bot.csv"'})
@@ -973,11 +989,14 @@ def _vigilante() -> None:
 
     def bucle():
         while True:
-            conn = db.conectar()
-            try:
-                alertas.vigilar_una_vez(conn, ahora())
-            finally:
-                conn.close()
+            try:  # nada puede parar este hilo: sin él no sale ningún correo de aviso (y nadie lo notaría)
+                conn = db.conectar()
+                try:
+                    alertas.vigilar_una_vez(conn, ahora())
+                finally:
+                    conn.close()
+            except Exception:  # noqa: BLE001 — p. ej. «database is locked» o disco lleno: se reintenta en 1 min
+                log.exception("Fallo en el vigilante de alertas del panel")
             threading.Event().wait(60)
 
     threading.Thread(target=bucle, name="vigilante", daemon=True).start()

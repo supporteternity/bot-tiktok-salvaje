@@ -121,7 +121,7 @@ def correr_bot() -> int:  # pragma: no cover — se prueba en la fase de integra
     import logging
     import signal
 
-    from bot import config, navegador, registro
+    from bot import config, navegador, red, registro, vigilante
     from bot.bucle import Bucle, esperar_encendido
     from bot.detector import DetectorTikTok
     from bot.pantallas.tiktok import NavegadorCerrado, PantallasTikTok
@@ -131,6 +131,9 @@ def correr_bot() -> int:  # pragma: no cover — se prueba en la fase de integra
     log = logging.getLogger("bot")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # parar el servicio = cierre limpio de Chrome
     esperar_encendido(conn)  # «Apagar el bot» en el panel: no se abre nada hasta que lo enciendan
+    # D68: si se queda 10 min sin avanzar (también abriendo Chrome), apunta dónde, cierra su Chrome y sale; el
+    # servicio lo vuelve a abrir.
+    vigilante.VIGILANTE.empezar(vigilante.reiniciar_por_cuelgue(db.ruta_db()))
     try:
         nav = navegador.Navegador(visible=True, minimizada=True).abrir()
     except (navegador.PerfilOcupado, navegador.FaltaNavegador) as e:
@@ -139,7 +142,8 @@ def correr_bot() -> int:  # pragma: no cover — se prueba en la fase de integra
         return 1
     try:
         pantallas = PantallasTikTok(nav, conn)
-        Bucle(conn, pantallas, DetectorTikTok(conn, pantallas)).correr()
+        # D68: con `red.hay_internet`, un corte de internet no cuenta como error (estado «Sin internet»).
+        Bucle(conn, pantallas, DetectorTikTok(conn, pantallas), hay_internet=red.hay_internet).correr()
     except NavegadorCerrado:
         log.warning("Se cerró la ventana de Chrome del bot: el proceso termina y el servicio lo vuelve a abrir")
         return 2

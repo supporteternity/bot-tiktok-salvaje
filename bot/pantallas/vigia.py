@@ -18,11 +18,14 @@ from __future__ import annotations
 
 import html as html_lib
 import json
+import logging
 import re
 from html.parser import HTMLParser
 from urllib.parse import urlparse
 
 from bot.pantallas import AvisoTikTok
+
+log = logging.getLogger("bot.vigia")
 from bot.selectores import AVISOS, DIALOGOS_CONOCIDOS, JSON_AMBITO, JSON_SESION, MARCAS_SIN_SESION, RUTA_CENTRO_EMPRESAS
 from bot.selectores import RE_JSON_REHIDRATACION as _REHIDRATACION
 
@@ -150,9 +153,19 @@ def analizar(html: str, url: str, cuenta: str = "") -> tuple[str, str] | None:
 def revisar(nav, cuenta: str) -> None:
     """Revisa la página actual del navegador del bot. Lanza AvisoTikTok (con captura) si hay que parar."""
     pagina = nav.pagina
-    resultado = analizar(pagina.content(), pagina.url, cuenta)
+    try:
+        html = pagina.content()
+    except Exception:  # noqa: BLE001 — «la página está navegando» justo tras un clic: se espera y se mira otra vez
+        pagina.wait_for_timeout(1_500)
+        html = pagina.content()
+    resultado = analizar(html, pagina.url, cuenta)
     if resultado is None:
         return
     clase, detalle = resultado
-    png, _ = nav.captura(f"vigia-{clase}")
-    raise AvisoTikTok(clase, detalle, str(png))
+    try:
+        png, _ = nav.captura(f"vigia-{clase}")
+        captura = str(png)
+    except Exception as e:  # noqa: BLE001 — sin captura el aviso se lanza igual: lo importante es parar y avisar
+        log.warning("No se pudo guardar la captura del aviso: %s", e)
+        captura = None
+    raise AvisoTikTok(clase, detalle, captura)

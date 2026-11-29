@@ -224,7 +224,18 @@ ARGS_PERFIL = ["--use-mock-keychain", "--password-store=basic", "--no-first-run"
 def _perfil_en_uso(perfil: Path) -> bool:
     """Chrome deja `SingletonLock` → «equipo-pid» mientras usa el perfil. Si ese proceso ya no existe, está libre."""
     import os
+    import sys
 
+    if sys.platform == "win32":
+        # En Windows Chrome no usa SingletonLock sino `lockfile`, abierto en exclusiva mientras usa el perfil.
+        candado = perfil / "lockfile"
+        if not candado.exists():
+            return False
+        try:
+            with open(candado, "a"):
+                return False
+        except OSError:
+            return True
     candado = perfil / "SingletonLock"
     if not candado.is_symlink():
         return candado.exists()

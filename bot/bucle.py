@@ -24,10 +24,10 @@ import sqlite3
 import time as reloj
 from datetime import UTC, datetime, time, timedelta
 
-from bot import alertas, config, leads, redaccion, textos
+from bot import alertas, config, leads, redaccion, textos, vigilante
 from bot.bandeja import LectorBandeja
 from bot.ejecutor import Ejecutor
-from bot.freno import Alerta, Freno
+from bot.freno import MODOS_PARADO, Alerta, Freno
 from bot.pantallas import AvisoTikTok, Detector, ErrorPantalla, Pantallas
 from bot.ritmo import ZONA, Ritmo, iso
 
@@ -35,7 +35,7 @@ log = logging.getLogger("bot.bucle")
 
 ESPERA_MAX = 60  # segundos: el bucle nunca duerme más (para leer órdenes del panel a tiempo)
 ESPERA_TRABAJO = 1
-PARADOS = ("frenado", "parado_revision", "sesion_cerrada")
+PARADOS = MODOS_PARADO
 COMPROBAR_SESION_MIN = 5  # sin sesión, se vuelve a mirar cada 5 min (al iniciar sesión el bot se reinicia y mira ya)
 
 
@@ -68,6 +68,7 @@ def dormir(conn: sqlite3.Connection, segundos: float, esperar=None) -> None:
     antes = ultimo_a_mano(conn)
     restante = segundos
     while restante > 0:
+        vigilante.latido()  # D68: dormir no es estar colgado
         if ultimo_a_mano(conn) > antes:
             return
         paso = min(MIRAR_BOTON, restante)
@@ -90,19 +91,21 @@ def esperar_encendido(conn: sqlite3.Connection, dormir=None) -> None:
             log.info("Bot apagado desde el panel: espera a que lo enciendan")
             avisado = True
         with conn:
-            conn.execute("UPDATE estado_bot SET modo = 'apagado', mensaje = 'Apagado desde el panel', ultimo_latido = ? "
-                         "WHERE id = 1", (iso(datetime.now(UTC)),))
+            conn.execute("UPDATE estado_bot SET ultimo_latido = ? WHERE id = 1", (iso(datetime.now(UTC)),))
+            conn.execute(f"UPDATE estado_bot SET modo = 'apagado', mensaje = 'Apagado desde el panel' WHERE id = 1 "
+                         f"AND modo NOT IN {MODOS_PARADO}")  # un freno o una parada se conservan
         dormir(ESPERA_APAGADO)
 
 
 class Bucle:
-    def __init__(self, conn: sqlite3.Connection, pantallas: Pantallas, detector: Detector, rng: random.Random | None = None):
+    def __init__(self, conn: sqlite3.Connection, pantallas: Pantallas, detector: Detector, rng: random.Random | None = None,
+                 hay_internet=None):
         self.conn = conn
         self.pantallas = pantallas
         self.detector = detector
         self.rng = rng or random.Random()
         self.ritmo = Ritmo(conn, self.rng)
-        self.freno = Freno(conn)
+        self.freno = Freno(conn, hay_internet)  # D68: con `hay_internet`, un corte de red no cuenta como error
         self.ejecutor = Ejecutor(conn, pantallas, self.ritmo, self.freno, self.rng)
         self.lector = LectorBandeja(conn, pantallas, self.rng)
         self._en_blanco = False
@@ -117,6 +120,7 @@ class Bucle:
             self.conn.execute("UPDATE estado_bot SET modo = ?, mensaje = ? WHERE id = 1", (modo, mensaje))
 
     def _latido(self, ahora: datetime) -> None:
+        vigilante.latido()  # D68: el vigilante de cuelgues (en memoria); lo de abajo es el latido que ve el panel
         with self.conn:
             self.conn.execute("UPDATE estado_bot SET ultimo_latido = ? WHERE id = 1", (iso(ahora),))
 
@@ -152,6 +156,7 @@ class Bucle:
         cfg = config.leer_todo(self.conn)
 
         estado = self.freno.estado(ahora)
+        self._alerta(estado.alerta, ahora)  # D68: «estuvo X sin internet, ya sigue solo» (solo si el corte fue largo)
         if estado.modo == "sesion_cerrada" and not self._sesion_ok and self._toca_comprobar(ahora):
             # Recién arrancado (p. ej. tras «Iniciar sesión del bot»): si ya hay sesión, sigue solo.
             if self._comprobar_sesion(cfg, ahora) == "ok":
@@ -214,6 +219,8 @@ class Bucle:
                 log.info("Lectura: %s comentarios nuevos", nuevos)
 
         self._lecturas_extra(cfg, ahora)
+        if self.freno.estado(ahora).modo == "sin_internet":  # D68: una de esas lecturas vio que no hay internet
+            return ESPERA_TRABAJO
 
         if cfg["atender_historico"]:
             self._promover_historico(ahora)
@@ -236,7 +243,9 @@ class Bucle:
         if paso.trabajo:
             return ESPERA_TRABAJO
         siguiente_lectura = self.ritmo.proxima_lectura
-        candidatos = [x for x in (paso.espera_hasta, siguiente_lectura, *self.ritmo.proximas.values()) if x is not None]
+        # Solo esperas futuras: una ya pasada (p. ej. una lectura que se desactivó) hacía dar vueltas cada segundo.
+        candidatos = [x for x in (paso.espera_hasta, siguiente_lectura, *self.ritmo.proximas.values())
+                      if x is not None and x > ahora]
         return _segundos(min(candidatos) if candidatos else None, ahora)
 
     # ------------------------------------------------------------ piezas
@@ -258,6 +267,9 @@ class Bucle:
                     log.info("Lectura de %s: %s", que, hechos)
             except ErrorPantalla as e:  # no frena al bot: lo demás sigue funcionando
                 resultado = "error"
+                if self.freno.sin_internet(f"lectura de {que}: {e.detalle}", ahora):  # D68: no es que TikTok cambiara
+                    log.warning("No se pudo leer %s: no hay internet", que)
+                    break
                 log.warning("No se pudo leer %s: %s", que, e.detalle)
                 with self.conn:
                     self.conn.execute("INSERT INTO eventos (tipo, detalle, captura, creado_en) VALUES ('error', ?, ?, ?)",
@@ -305,7 +317,10 @@ class Bucle:
             return False
         try:
             resultado = self.pantallas.publicar_fijado(reel["id"], texto, simulado=cfg["modo_prueba"])
-        except AvisoTikTok:
+        except AvisoTikTok as aviso:
+            if getattr(aviso, "tras_enviar", False):  # pudo quedar publicado: no se vuelve a publicar
+                with self.conn:
+                    self.conn.execute("UPDATE reels SET fijado_estado = 'error' WHERE id = ?", (reel["id"],))
             raise
         except Exception as e:  # noqa: BLE001
             resultado = "error"

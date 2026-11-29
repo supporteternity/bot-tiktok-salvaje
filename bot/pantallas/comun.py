@@ -73,6 +73,9 @@ def teclear(ctx: Contexto, campo: Locator, texto: str) -> None:
     Los saltos de línea van con Mayús+Intro (Intro solo enviaría)."""
     campo.click()
     pagina = ctx.pagina
+    # Un CR tecleado es Intro: mandaría el mensaje a medias (el panel los guardaba con CR+LF, como los manda el
+    # navegador). Todo salto de línea se teclea con Mayús+Intro.
+    texto = texto.replace("\r\n", "\n").replace("\r", "\n")
     for i, linea in enumerate(texto.split("\n")):
         if i:
             pagina.keyboard.press("Shift+Enter")

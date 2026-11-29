@@ -371,6 +371,11 @@ class Ejecutor:
         except Exception as e:  # noqa: BLE001
             visto = None
             log.warning("No se pudo comprobar el envío de %s: %s", c["id"], e)
+        if visto is None and self.freno.sin_internet(f"recuperar {c['id']}: no se pudo abrir el chat", ahora):
+            # D68: sin internet no se puede mirar el chat: se queda en «enviando» y se comprueba al volver la red
+            # (antes acababa en «dudoso» para siempre). Nunca se reenvía a ciegas.
+            return Paso(True, comentario_id=c["id"])
+        self.ritmo.hecho("dm" if visto else "perfil", ahora)  # abrir el chat también es una acción: pausa normal
         with db.junto(self.conn):
             if visto:
                 self._accion("dm", c, "simulado" if cfg["modo_prueba"] else "ok", ahora)
@@ -384,6 +389,11 @@ class Ejecutor:
 
     def _responder(self, c: sqlite3.Row, tipo: str, cfg: dict, ahora: datetime) -> Paso:
         cid = c["id"]
+        if not self._hay_textos(tipo) and c["estado"] == "rec_pendiente":
+            # Sin textos de recordatorio = recordatorios apagados (como en reglas._vuelve_a_comentar): se salta y el
+            # bot sigue con los demás, en vez de quedarse parado en «falta configurar» (revisión 29 nov).
+            self._estado(cid, "saltado_contactado", ahora)
+            return Paso(True, comentario_id=cid)
         if not self._hay_textos(tipo):
             return Paso(False, problema=f"No hay textos activos de tipo '{tipo}': escríbelos en el panel.", comentario_id=cid)
         texto_id = None
@@ -567,6 +577,12 @@ class Ejecutor:
             return Paso(True, freno=freno)
         except Exception as error:  # noqa: BLE001
             detalle = getattr(error, "detalle", None) or str(error) or type(error).__name__
+            if self.freno.sin_internet(f"envío {e['id']}: {detalle}", ahora):
+                # D68: sin internet no es un fallo de este mensaje: no cuenta intento (tampoco a mano) y sale al volver
+                # la conexión. Si ya se había pulsado enviar, se queda en «enviando» como siempre (nunca a ciegas).
+                if getattr(error, "sin_enviar", False):
+                    self._envio_estado(e["id"], "pendiente", ahora)
+                return Paso(True)
             if getattr(error, "sin_enviar", False) and tipo == A_MANO:
                 # A mano no se reintenta solo: se ve en el Registro y la persona decide si pulsa otra vez.
                 self._envio_estado(e["id"], "error_final", ahora, intentos=e["intentos"] + 1, ultimo_error=detalle[:500])
@@ -630,14 +646,20 @@ class Ejecutor:
         c = self._comentario(cid)
         detalle = getattr(error, "detalle", None) or str(error) or type(error).__name__
         captura = getattr(error, "captura", None)
+        if self.freno.sin_internet(f"{cid}: {detalle}", ahora):
+            # D68: sin internet no es culpa de este comentario: se queda donde estaba, sin contar intento. Si falló
+            # antes de pulsar enviar, vuelve a la cola; si fue después, lo resuelve la recuperación (sin reenviar).
+            if c["estado"] == "dm_enviando" and getattr(error, "sin_enviar", False):
+                self._estado(cid, "en_cola", ahora)
+            return Paso(True, comentario_id=cid)
         # En dm_enviando lo resuelve la recuperación (sin reenviar), salvo que el fallo fuera ANTES de pulsar
         # enviar (no se abrió el chat, no se pudo escribir…): entonces seguro que no salió y se reintenta.
         if c["estado"] != "dm_enviando" or getattr(error, "sin_enviar", False):
             intentos = c["intentos"] + 1
             if intentos > MAX_REINTENTOS:
                 estado = "error_final"
-            elif c["estado"] in ("resp_pendiente", "alt_pendiente"):
-                estado = c["estado"]  # solo se reintenta la respuesta
+            elif c["estado"] in ("resp_pendiente", "alt_pendiente", "rec_pendiente"):
+                estado = c["estado"]  # solo se reintenta la respuesta (el recordatorio también: si no, se perdía)
             else:
                 estado = "error"
             self._estado(cid, estado, ahora, intentos=intentos, ultimo_error=detalle[:500])

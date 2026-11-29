@@ -8,6 +8,7 @@
 | Captcha o verificación                           | parado_revision inmediato                        |
 | Sesión cerrada                                   | sesion_cerrada                                   |
 | 5 errores técnicos seguidos                      | pausa 30 min; la 3.ª pausa en 24 h → revisión    |
+| Error y no hay internet (D68)                    | sin_internet: no cuenta como error; sigue solo   |
 
 "Esperar" = ninguna acción ni lectura en TikTok (lo hace cumplir el bucle).
 Cada caso devuelve una `Alerta` para el email (la envía alertas.py, tarea F2).
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -30,6 +32,13 @@ ERRORES_SEGUIDOS = 5
 PAUSA_ERRORES = timedelta(minutes=30)
 PAUSAS_ERRORES_PARA_REVISION = 3
 ESPERAS = {1: timedelta(hours=24), 2: timedelta(hours=48)}
+# D68: sin internet, se vuelve a mirar cada minuto; si el corte duró al menos esto, al volver se avisa por correo.
+ESPERA_RED = timedelta(minutes=1)
+AVISAR_CORTE_DESDE = timedelta(minutes=30)
+MENSAJE_SIN_INTERNET = "Sin internet: sigue solo cuando vuelva la conexión"
+# Modos en que el bot no toca TikTok hasta que pase algo (una espera, una persona, internet). «Apagar» y «Encender»
+# no los borran: si no, apagar y encender saltaría un freno de TikTok o un captcha sin resolver (revisión 29 nov).
+MODOS_PARADO = ("frenado", "parado_revision", "sesion_cerrada", "sin_internet")
 
 
 @dataclass(frozen=True)
@@ -68,8 +77,11 @@ def _con_captura(captura: str | None) -> str:
 
 
 class Freno:
-    def __init__(self, conn: sqlite3.Connection):
+    def __init__(self, conn: sqlite3.Connection, hay_internet: Callable[[], bool] | None = None):
         self.conn = conn
+        # D68: cómo saber si hay internet (bot.red.hay_internet en el bot de verdad). None = no se mira (pruebas y
+        # panel): todo error cuenta como antes.
+        self.hay_internet = hay_internet
         self.errores_seguidos = 0
         # ¿Alguno de los errores seguidos fue al actuar (privado, respuesta)? Entonces una lectura buena no basta
         # para darlos por arreglados: solo un envío bueno (27 nov).
@@ -186,7 +198,10 @@ class Freno:
     def error_tecnico(self, detalle: str, captura: str | None, ahora: datetime,
                       al_actuar: bool = True) -> Resultado | None:
         """Un error que no es de TikTok (selector, red...). None si aún no toca frenar.
-        `al_actuar=False`: fallo al leer o al cargar una página fuera de un envío (p. ej. la red tardó más de 20 s)."""
+        `al_actuar=False`: fallo al leer o al cargar una página fuera de un envío (p. ej. la red tardó más de 20 s).
+        D68: si en ese momento no hay internet, no cuenta (ver `sin_internet`)."""
+        if self.sin_internet(detalle, ahora):
+            return None
         self.errores_seguidos += 1
         self.error_al_actuar |= al_actuar
         with self.conn:
@@ -216,6 +231,38 @@ class Freno:
             "No tienes que hacer nada. Si te llegan varios correos como este el mismo día, avisa a soporte."
             f"{r.tecnico(detalle)}", captura))
 
+    def sin_internet(self, detalle: str, ahora: datetime) -> bool:
+        """D68 (idea de taktik-bot: «red perdida» es un motivo propio, no un fallo de la página). Tras un fallo, ¿es
+        porque no hay internet? Entonces no cuenta como error técnico (antes, un corte de 2 h acababa en «parado,
+        avisa a soporte»): el bot pasa a `sin_internet`, no toca TikTok, mira cada minuto y sigue solo al volver.
+        Sin correo al empezar (sin internet no saldría): se avisa al volver si duró `AVISAR_CORTE_DESDE` o más."""
+        if self.hay_internet is None or self.hay_internet():
+            return False
+        actual = self.conn.execute("SELECT modo FROM estado_bot WHERE id = 1").fetchone()[0]
+        if actual in ("frenado", "parado_revision", "sesion_cerrada"):
+            return True  # no cuenta, pero un freno o una parada para una persona mandan más que el corte de red
+        with self.conn:
+            if actual != "sin_internet":
+                self._evento("sin_internet", detalle[:500], None, ahora)
+            self._poner_modo("sin_internet", ahora + ESPERA_RED, MENSAJE_SIN_INTERNET)
+        return True
+
+    def _vuelve_internet(self, ahora: datetime) -> Resultado:
+        inicio = self.conn.execute("SELECT MAX(creado_en) FROM eventos WHERE tipo = 'sin_internet'").fetchone()[0]
+        desde = _fecha(inicio) if inicio else ahora
+        segundos = max(0.0, (ahora - desde).total_seconds())
+        with self.conn:
+            self._evento("internet_vuelve", f"sin internet {r.duracion(segundos)}", None, ahora)
+            self._poner_modo("activo", None, "Activo")
+        self.errores_seguidos, self.error_al_actuar = 0, False
+        if ahora - desde < AVISAR_CORTE_DESDE:
+            return Resultado("activo")
+        return Resultado("activo", None, Alerta(
+            "frenado", r.asunto(r.SOLO_AVISO, f"Estuvo {r.duracion(segundos)} sin internet: ya sigue solo"),
+            f"La computadora del bot se quedó sin internet desde las {r.hora(desde)} hasta las {r.hora(ahora)} (Utah). "
+            "Mientras tanto el bot no hizo nada en TikTok: los comentarios esperaron en la cola y ahora los atiende.\n\n"
+            "No tienes que hacer nada. Si pasa a menudo, revisa el wifi de la computadora y que no se duerma."))
+
     def accion_ok(self) -> None:
         self.errores_seguidos, self.error_al_actuar = 0, False
 
@@ -236,6 +283,13 @@ class Freno:
                 self._evento("reanudar", "fin de la espera del freno", None, ahora)
                 self._poner_modo("activo", None, "Activo")
             return Resultado("activo")
+        if e["modo"] == "sin_internet" and (not e["frenado_hasta"] or ahora >= _fecha(e["frenado_hasta"])):
+            if self.hay_internet is not None and not self.hay_internet():
+                hasta = ahora + ESPERA_RED
+                with self.conn:
+                    self._poner_modo("sin_internet", hasta, MENSAJE_SIN_INTERNET)
+                return Resultado("sin_internet", hasta)
+            return self._vuelve_internet(ahora)
         hasta = _fecha(e["frenado_hasta"]) if e["frenado_hasta"] else None
         return Resultado(e["modo"], hasta)
 
@@ -245,6 +299,10 @@ class Freno:
         «3 avisos en 7 días». Solo vale con el bot en `frenado` (un captcha o una revisión no se quitan así)."""
         if self.conn.execute("SELECT modo FROM estado_bot WHERE id = 1").fetchone()[0] != "frenado":
             return False
+        origen = self.conn.execute("SELECT tipo FROM eventos WHERE tipo IN ('freno', 'pausa_errores') "
+                                   "ORDER BY id DESC LIMIT 1").fetchone()
+        if origen is None or origen[0] != "freno":
+            return False  # es una pausa por errores (vuelve sola): no hay aviso de TikTok que deshacer (revisión 29 nov)
         aviso = self.conn.execute("SELECT id FROM eventos WHERE tipo = 'aviso_tiktok' ORDER BY id DESC LIMIT 1").fetchone()
         freno = self.conn.execute("SELECT detalle FROM eventos WHERE tipo = 'freno' ORDER BY id DESC LIMIT 1").fetchone()
         previo = re.search(r"nivel previo (\d+)", freno[0]) if freno else None

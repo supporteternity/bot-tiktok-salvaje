@@ -138,11 +138,17 @@ def test_bot_sin_actividad(conn, correo):
     assert correo[0]["Subject"].startswith("🔴 Bot de TikTok · No responde desde hace")
 
 
-def test_sin_actividad_no_avisa_si_esta_frenado_o_descansando(conn, correo):
-    for modo in ("frenado", "descansando"):
-        with conn:
-            conn.execute("UPDATE estado_bot SET modo=?, ultimo_latido=?", (modo, iso(AHORA - timedelta(hours=3))))
-        assert not alertas.revisar_latido(conn, AHORA)
+def test_sin_actividad_no_avisa_si_lo_apagaron_desde_el_panel(conn, correo):
+    with conn:
+        conn.execute("UPDATE estado_bot SET modo='apagado', ultimo_latido=?", (iso(AHORA - timedelta(hours=8)),))
+    assert not alertas.revisar_latido(conn, AHORA)
+
+
+def test_sin_actividad_avisa_aunque_estuviera_frenado_o_descansando(conn, correo):
+    """Frenado o descansando el bot da señales cada minuto: si dejan de llegar, es que se cayó (revisión 29 nov)."""
+    with conn:
+        conn.execute("UPDATE estado_bot SET modo='descansando', ultimo_latido=?", (iso(AHORA - timedelta(hours=3)),))
+    assert alertas.revisar_latido(conn, AHORA)
 
 
 def test_resumen_diario_a_las_9_de_utah_una_vez(conn, correo):

@@ -4,10 +4,13 @@
 - revisar_cola: cola > `cola_alerta` (máx. 1 email cada 12 h).
 - revisar_latido: el bot no da señales hace > 15 min sin estar frenado ni descansando (lo llama el panel).
 - revisar_resumen: resumen diario a las 09:00 de Utah, una vez al día (lo llama el panel).
+- revisar_fallos_repetidos (D68): el MISMO fallo 5 veces en 24 h → aviso a soporte (TikTok pudo cambiar esa página).
+- revisar_cuelgues (D68): el bot se reinició solo por cuelgue 3 veces en 24 h → aviso a soporte.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import mimetypes
 import re
@@ -196,9 +199,44 @@ def _enviar_registrado(conn: sqlite3.Connection, clave: str, tipo_evento: str, a
 
 
 def enviar_alerta(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime) -> bool:
-    """Alerta de freno o de "necesita a una persona". La misma (mismo asunto) no se repite antes de 1 h."""
-    return _enviar_registrado(conn, f"{alerta.tipo}|{alerta.asunto}", "alerta_email", alerta.asunto, alerta.cuerpo,
-                              ahora, alerta.captura, no_antes_de=REPETIR_TRAS)
+    """Alerta de freno o de "necesita a una persona". La misma (mismo asunto) no se repite antes de 1 h.
+    Si una de "necesita a una persona" no sale (sin internet, el correo falló hace poco…), queda pendiente y el panel
+    la reintenta cada minuto (`reintentar_pendientes`): el bot está parado y es la única forma de que alguien lo sepa."""
+    clave = f"{alerta.tipo}|{alerta.asunto}"
+    if _enviar_registrado(conn, clave, "alerta_email", alerta.asunto, alerta.cuerpo, ahora, alerta.captura,
+                          no_antes_de=REPETIR_TRAS):
+        return True
+    ultima = _ultima(conn, clave)
+    if alerta.tipo == "necesita_persona" and not (ultima and ahora - ultima < REPETIR_TRAS):
+        with conn:
+            conn.execute("INSERT INTO eventos (tipo, detalle, captura, creado_en) VALUES ('alerta_pendiente', ?, ?, ?)",
+                         (json.dumps({"clave": clave, "asunto": alerta.asunto, "cuerpo": alerta.cuerpo}),
+                          alerta.captura, iso(ahora)))
+    return False
+
+
+def reintentar_pendientes(conn: sqlite3.Connection, ahora: datetime) -> bool:
+    """Las alertas de "necesita a una persona" que no salieron, mientras el bot siga parado esperando a alguien.
+    Solo las de esta parada (después del último «Reanudar») y de la última semana."""
+    modo = conn.execute("SELECT modo FROM estado_bot WHERE id = 1").fetchone()
+    if modo is None or modo[0] not in ("parado_revision", "sesion_cerrada"):
+        return False
+    filas = conn.execute(
+        "SELECT detalle, captura, creado_en FROM eventos WHERE tipo = 'alerta_pendiente' AND creado_en > ? "
+        "AND creado_en > (SELECT COALESCE(MAX(creado_en), '') FROM eventos WHERE tipo = 'reanudar') ORDER BY id DESC",
+        (iso(ahora - timedelta(days=7)),)).fetchall()
+    vistas, enviado = set(), False
+    for f in filas:
+        datos = json.loads(f["detalle"])
+        if datos["clave"] in vistas:
+            continue
+        vistas.add(datos["clave"])
+        ultima = _ultima(conn, datos["clave"])
+        if ultima and ultima >= _fecha(f["creado_en"]):
+            continue  # ya salió
+        enviado |= _enviar_registrado(conn, datos["clave"], "alerta_email", datos["asunto"], datos["cuerpo"], ahora,
+                                      f["captura"])
+    return enviado
 
 
 # ---------------------------------------------------------------- cola y latido
@@ -234,7 +272,9 @@ def revisar_cola(conn: sqlite3.Connection, ahora: datetime) -> bool:
 
 def revisar_latido(conn: sqlite3.Connection, ahora: datetime) -> bool:
     e = conn.execute("SELECT modo, ultimo_latido FROM estado_bot WHERE id = 1").fetchone()
-    if e is None or e["modo"] in ("frenado", "descansando"):
+    # Frenado o descansando el bot sigue dando señales cada minuto: si dejan de llegar, también hay que avisar.
+    # Apagado desde el panel no: la computadora puede dormir a propósito y al despertar el latido es viejo.
+    if e is None or e["modo"] == "apagado" or config.leer(conn, "apagado"):
         return False
     hace = ahora - _fecha(e["ultimo_latido"])
     if hace <= LATIDO_MAX:
@@ -324,9 +364,86 @@ def revisar_resumen(conn: sqlite3.Connection, ahora: datetime) -> bool:
     return _enviar_registrado(conn, clave, "resumen", asunto, cuerpo, ahora)
 
 
+# ---------------------------------------------------------------- fallos repetidos y cuelgues (D68)
+
+VECES_FALLO = 5  # el mismo fallo estas veces en 24 h = probablemente TikTok cambió esa página
+VECES_CUELGUE = 3
+VENTANA_REPETIDOS = timedelta(hours=24)
+# Lo que cambia de un fallo a otro y no importa para saber si es «el mismo»: el comentario o envío del principio,
+# las @cuentas y los números (ids, milisegundos…).
+# «bucle: ErrorPantalla: X» y «<comentario>: X» son el mismo fallo X.
+_PREFIJO_FALLO = re.compile(r"^(?:(?:\d{6,}|envío \d+|bucle|fijar \S+):\s*)?(?:ErrorPantalla:\s*)?")
+_CUENTA = re.compile(r"@[\w.\-]+")
+_NUMERO = re.compile(r"\d+")
+_PAGINA = re.compile(r'navigating to "([^"?#]+)')
+
+
+def primera_linea(detalle: str | None) -> str:
+    return _PREFIJO_FALLO.sub("", (detalle or "").strip().split("\n", 1)[0]).strip()
+
+
+def huella_fallo(detalle: str | None) -> str:
+    """Lo que tienen en común dos veces el mismo fallo (idea de taktik-bot: apuntar QUÉ falla, no solo que falla).
+    «No aparece el botón «Mensaje» en el perfil de @ana» y «… de @luis» dan la misma huella. A los tiempos agotados
+    («Timeout 20000ms exceeded») se les añade la página que no cargó: no es lo mismo Mensajes que Studio."""
+    linea = primera_linea(detalle)
+    pagina = _PAGINA.search(detalle or "")
+    if pagina and pagina.group(1) not in linea:
+        linea += f" ({pagina.group(1)})"
+    return _NUMERO.sub("#", _CUENTA.sub("@…", linea))[:200]
+
+
+def revisar_fallos_repetidos(conn: sqlite3.Connection, ahora: datetime) -> bool:
+    """D68 (mejora 3 de ANALISIS-REPO). Un fallo suelto es normal (una página lenta); el mismo fallo varias veces
+    suele ser que TikTok cambió esa página. Se avisa a soporte en cuanto se repite, sin esperar a que el freno pare
+    al bot, con la frase del fallo y la última captura. Cada fallo distinto, como mucho un correo al día."""
+    filas = conn.execute("SELECT detalle, captura, creado_en FROM eventos WHERE tipo = 'error' AND creado_en > ? "
+                         "ORDER BY id", (iso(ahora - VENTANA_REPETIDOS),)).fetchall()
+    grupos: dict[str, list] = {}
+    for f in filas:
+        grupos.setdefault(huella_fallo(f["detalle"]), []).append(f)
+    enviado = False
+    for huella, veces in grupos.items():
+        if len(veces) < VECES_FALLO:
+            continue
+        ultima = veces[-1]
+        captura = next((v["captura"] for v in reversed(veces) if v["captura"]), None)
+        cuando = ", ".join(redaccion.hora(_fecha(v["creado_en"])) for v in veces[-5:])
+        enviado |= _enviar_registrado(
+            conn, f"fallo_repetido|{huella}", "alerta_email",
+            redaccion.asunto(redaccion.REVISAR, f"El mismo fallo se repitió {len(veces)} veces: avisa a soporte"),
+            f"En las últimas 24 horas el bot tuvo {len(veces)} veces el mismo fallo:\n\n"
+            f"«{primera_linea(ultima['detalle'])}»\n\n"
+            "El bot sigue trabajando (si los fallos siguen, se pausa solo), pero que se repita suele querer decir que "
+            "TikTok cambió algo en esa página y hay que ajustar el bot.\n\n"
+            "Qué tienes que hacer: reenvía este correo a soporte."
+            + ("\n\nVa adjunta una captura de la última vez." if captura else "")
+            + redaccion.tecnico(f"{huella} · veces (hora de Utah): {cuando} · último: {(ultima['detalle'] or '')[:600]}"),
+            ahora, adjunto=captura, no_antes_de=VENTANA_REPETIDOS)
+    return enviado
+
+
+def revisar_cuelgues(conn: sqlite3.Connection, ahora: datetime) -> bool:
+    """D68 (mejora 2): el vigilante reinicia solo al bot cuando se cuelga. Uno suelto no se avisa (ya se arregló
+    solo); varios en un día quieren decir que algo no va bien."""
+    filas = conn.execute("SELECT detalle FROM eventos WHERE tipo = 'reinicio_cuelgue' AND creado_en > ? ORDER BY id",
+                         (iso(ahora - VENTANA_REPETIDOS),)).fetchall()
+    if len(filas) < VECES_CUELGUE:
+        return False
+    return _enviar_registrado(
+        conn, "cuelgues", "alerta_email",
+        redaccion.asunto(redaccion.REVISAR, f"El bot se trabó {len(filas)} veces hoy y se reinició solo: avisa a soporte"),
+        f"En las últimas 24 horas el bot se quedó trabado {len(filas)} veces (abierto, pero sin avanzar) y cada vez "
+        "se reinició solo. Ahora sigue trabajando, pero que pase tanto quiere decir que algo no va bien.\n\n"
+        "Qué tienes que hacer: reenvía este correo a soporte."
+        + redaccion.tecnico((filas[-1]["detalle"] or "")[:1500]),
+        ahora, no_antes_de=VENTANA_REPETIDOS)
+
+
 def vigilar_una_vez(conn: sqlite3.Connection, ahora: datetime) -> None:
     """Lo que el proceso del panel revisa cada minuto (si el bot se cae, el panel sigue avisando)."""
-    for revisar in (revisar_latido, revisar_cola, revisar_resumen):
+    for revisar in (reintentar_pendientes, revisar_latido, revisar_cola, revisar_resumen, revisar_fallos_repetidos,
+                    revisar_cuelgues):
         try:
             revisar(conn, ahora)
         except Exception:  # noqa: BLE001 — el vigilante no debe morir nunca

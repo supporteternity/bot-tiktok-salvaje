@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 
 from playwright.sync_api import Locator
 
-from bot.pantallas import ResultadoFijado, ResultadoRespuesta
+from bot.pantallas import AvisoTikTok, ResultadoFijado, ResultadoRespuesta
 from bot.pantallas.comun import Contexto, Escucha, escrito_bien, normalizar, teclear, vaciar
 from bot.selectores import (API_COMENTARIOS_REEL, API_PUBLICAR_COMENTARIO, JSON_AMBITO, JSON_REEL,
                             RE_JSON_REHIDRATACION, sel, url_reel)
@@ -215,6 +215,15 @@ def publicar_fijado(ctx: Contexto, reel_id: str, texto: str, simulado: bool) -> 
         ctx.revisar()
         return "fijado"
 
+    try:
+        return _fijar_tras_publicar(ctx, editor, reel_id, texto)
+    except AvisoTikTok as aviso:
+        # Pudo quedar publicado (el vigía mira justo después de pulsar publicar): que nadie lo vuelva a publicar.
+        aviso.tras_enviar = True
+        raise
+
+
+def _fijar_tras_publicar(ctx: Contexto, editor: Locator, reel_id: str, texto: str) -> ResultadoFijado:
     if _publicar(ctx, editor, texto) is None:
         raise ctx.error(f"No se pudo confirmar que se publicó el comentario fijado en {reel_id}")
 

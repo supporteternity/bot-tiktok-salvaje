@@ -188,6 +188,7 @@ CREATE INDEX IF NOT EXISTS idx_comentarios_fecha ON comentarios(comentado_en);
 CREATE INDEX IF NOT EXISTS idx_comentarios_reel ON comentarios(reel_id);
 CREATE INDEX IF NOT EXISTS idx_comentarios_persona ON comentarios(user_id, reel_id);
 CREATE INDEX IF NOT EXISTS idx_envios_persona ON envios(user_id, tipo);
+CREATE INDEX IF NOT EXISTS idx_eventos_tipo ON eventos(tipo, creado_en);
 """
 # Este necesita la columna `envios.comentario_id` (migración 4): se crea después de migrar.
 INDICES_V4 = "CREATE INDEX IF NOT EXISTS idx_envios_comentario ON envios(comentario_id);"

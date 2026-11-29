@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import random
 import sqlite3
+import time
 
 from playwright.sync_api import Error as ErrorPlaywright
 
-from bot import config
+from bot import config, vigilante
 from bot.pantallas import InfoPerfil, ResultadoEnvio, ResultadoFijado, ResultadoRespuesta, vigia
 from bot.pantallas import bandeja, chat, perfil, reel, studio_comentarios
 from bot.pantallas.comun import Contexto
@@ -32,6 +33,14 @@ class PantallasTikTok:
         self.esperas = esperas  # carga_ms / elemento_ms / verificar_ms (los tests las acortan)
         self.atajo = chat.Atajo()  # enlace directo al chat: se recuerda mientras el bot está abierto
         self.acepto_solicitud = False  # el último enviar_dm aceptó una solicitud de mensajes (auditoría 28 nov)
+        # Pestaña caída (la «carita triste» de Chrome, p. ej. sin memoria tras días abierta): Playwright solo lo
+        # avisa con este evento; `is_closed()` sigue diciendo que está abierta y todo falla para siempre.
+        self.caida = False
+        self.captura_sesion: str | None = None
+        self._captura_sesion_t: float | None = None
+        pagina = getattr(nav, "pagina", None)
+        if hasattr(pagina, "on"):
+            pagina.on("crash", lambda *_: setattr(self, "caida", True))
 
     def comprobar_navegador(self) -> None:
         """Cada vuelta del bucle (también en pausa o frenado): si cerraron Chrome, NavegadorCerrado.
@@ -40,22 +49,28 @@ class PantallasTikTok:
         self._vivo()
         try:
             self.nav.pagina.evaluate("1")
-        except ErrorPlaywright:
-            if self.nav.pagina.is_closed():
+        except ErrorPlaywright as e:
+            if self.caida or self.nav.pagina.is_closed() or "crash" in str(e).lower():
                 raise NavegadorCerrado() from None
             raise
 
     def _vivo(self) -> None:
         pagina = getattr(self.nav, "pagina", None)
-        if pagina is None or pagina.is_closed():
+        if pagina is None or self.caida or pagina.is_closed():
             raise NavegadorCerrado()
 
     def contexto(self) -> Contexto:
         self._vivo()
         cuenta = (config.leer(self.conn, "cuenta") or "").strip().lstrip("@")
         tecleo = tuple(config.leer(self.conn, "velocidad_tecleo_ms"))
-        return Contexto(nav=self.nav, cuenta=cuenta, revisar=lambda: vigia.revisar(self.nav, cuenta),
+        return Contexto(nav=self.nav, cuenta=cuenta, revisar=lambda: self._revisar(cuenta),
                         tecleo_ms=tecleo, rng=self.rng, atajo=self.atajo, **self.esperas)
+
+    def _revisar(self, cuenta: str) -> None:
+        """El vigía tras cada paso. Cada paso es también un toque para el vigilante de cuelgues (D68): una lectura
+        larga que sigue avanzando nunca se toma por un cuelgue."""
+        vigilante.latido()
+        vigia.revisar(self.nav, cuenta)
 
     # ------------------------------------------------------------ contrato Pantallas
 
@@ -113,13 +128,16 @@ class PantallasTikTok:
         if aviso is not None and aviso[0] != "sesion_cerrada":
             vigia.revisar(self.nav, "")
         usuario = vigia.usuario_en_sesion(html)
-        self.captura_sesion = None
-        if usuario is None:
+        if usuario is not None:
+            self.captura_sesion, self._captura_sesion_t = None, None
+        elif self._captura_sesion_t is None or time.monotonic() - self._captura_sesion_t > 3600:
+            # Sin sesión se mira cada 5 min: una captura por hora basta (cada una pesa ~1 MB y no se borran hasta
+            # dentro de unos días).
             try:
                 png, _ = self.nav.captura("sin-sesion")
-                self.captura_sesion = str(png)
+                self.captura_sesion, self._captura_sesion_t = str(png), time.monotonic()
             except Exception:  # noqa: BLE001 — sin captura también se avisa
-                pass
+                self.captura_sesion = None
         return usuario
 
     def autoprueba(self) -> tuple[bool, str]:
