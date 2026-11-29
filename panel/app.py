@@ -26,7 +26,8 @@ from fastapi.templating import Jinja2Templates
 
 import re
 
-from bot import alertas, config, db, reglas, ritmo, textos, cuenta, navegador, instalador
+from bot import alertas, config, db, reglas, ritmo, textos, cuenta, navegador, instalador, usuarios
+from panel import admin, auditoria
 from bot.freno import MODOS_PARADO, Freno
 from bot.ritmo import NIVELES, ZONA, _fecha, iso
 
@@ -88,6 +89,19 @@ TIPOS_TEXTO = {
 }
 
 
+# Rol «equipo» (PLAN-PANEL-ADMIN A1): lo que puede abrir o pulsar. Todo lo demás es para Dueño y Soporte.
+RUTAS_EQUIPO = re.compile(r"^/$|^/(pausar|reanudar|salir|leads|leads\.csv|registro|registro\.csv|reels|textos)$"
+                          r"|^/(leads|registro|reels|textos|capturas)/")
+# Solo Dueño y Soporte (también se comprueba en cada ruta).
+RUTAS_ADMIN = re.compile(r"^/(usuarios|admin)(/|$)")
+
+
+def puede(rol: str, ruta: str) -> bool:
+    if rol in usuarios.ADMIN:
+        return True
+    return rol == "equipo" and bool(RUTAS_EQUIPO.match(ruta))
+
+
 GMAIL = {"SMTP_HOST": "smtp.gmail.com", "SMTP_PUERTO": "587"}
 RE_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MIN_CONTRASENA = 6
@@ -100,24 +114,31 @@ def ahora() -> datetime:
     return datetime.now(UTC)
 
 
-def _firma(clave_sesion: str, resumen: str, expira: int) -> str:
-    # La firma depende también del resumen de la contraseña: si se cambia la contraseña, las sesiones viejas no valen.
-    return hmac.new(f"{clave_sesion}|{resumen}".encode(), str(expira).encode(), hashlib.sha256).hexdigest()
+def _firma(clave_sesion: str, uid: int, resumen: str, expira: int) -> str:
+    # La firma depende también del usuario y del resumen de SU contraseña: si se cambia la contraseña (o se da de baja
+    # al usuario), sus sesiones viejas no valen.
+    return hmac.new(f"{clave_sesion}|{uid}|{resumen}".encode(), str(expira).encode(), hashlib.sha256).hexdigest()
 
 
-def _token(clave_sesion: str, resumen: str, momento: datetime) -> str:
-    """Valor de la cookie de sesión: «caduca.firma» (caduca en segundos desde 1970, DIAS_SESION días después)."""
+def _token(clave_sesion: str, uid: int, resumen: str, momento: datetime) -> str:
+    """Valor de la cookie de sesión: «usuario.caduca.firma» (caduca en segundos desde 1970, DIAS_SESION días después).
+    29 nov (usuarios del panel): las cookies de antes («caduca.firma») ya no valen: hay que entrar una vez."""
     expira = int(momento.timestamp()) + DIAS_SESION * 86400
-    return f"{expira}.{_firma(clave_sesion, resumen, expira)}"
+    return f"{uid}.{expira}.{_firma(clave_sesion, uid, resumen, expira)}"
 
 
-def _token_valido(valor: str, clave_sesion: str | None, resumen: str | None, momento: datetime) -> bool:
+def _uid_del_token(valor: str) -> int | None:
+    uid = valor.split(".", 1)[0]
+    return int(uid) if uid.isdigit() and valor.count(".") == 2 else None
+
+
+def _token_valido(valor: str, clave_sesion: str | None, uid: int, resumen: str | None, momento: datetime) -> bool:
     if not clave_sesion or not resumen:
         return False
-    expira_texto, _, firma = valor.partition(".")
+    _, expira_texto, firma = (valor.split(".") + ["", ""])[:3]
     if not expira_texto.isdigit() or int(expira_texto) <= momento.timestamp():
         return False
-    return _iguales(firma, _firma(clave_sesion, resumen, int(expira_texto)))
+    return _iguales(firma, _firma(clave_sesion, uid, resumen, int(expira_texto)))
 
 
 def _pasar_a_resumen() -> None:
@@ -125,9 +146,6 @@ def _pasar_a_resumen() -> None:
     contraseña sigue siendo la misma). También crea la clave de las sesiones si aún no hay."""
     secretos = config.cargar_secretos()
     cambios = {}
-    clave = secretos.get("PANEL_CONTRASENA")
-    if clave and not config.es_resumen(clave):
-        cambios["PANEL_CONTRASENA"] = config.resumen_clave(clave)
     if not secretos.get("PANEL_SESION"):
         cambios["PANEL_SESION"] = secrets.token_hex(32)
     if cambios:
@@ -212,14 +230,21 @@ def crear_app() -> FastAPI:
             conn.close()
 
     _pasar_a_resumen()
+    _arranque = db.conectar(hilos=True)
+    try:
+        usuarios.desde_contrasena_antigua(_arranque)  # la contraseña de antes (o una escrita a mano) → usuario Dueño
+        auditoria.limpiar(_arranque, ahora())
+    finally:
+        _arranque.close()
 
-    def contrasena() -> str | None:
-        """El resumen de la contraseña del panel (o None si aún no se ha creado)."""
-        guardada = config.cargar_secretos().get("PANEL_CONTRASENA")
-        if guardada and not config.es_resumen(guardada):  # alguien la ha escrito a mano en el .env
-            _pasar_a_resumen()
-            guardada = config.cargar_secretos().get("PANEL_CONTRASENA")
-        return guardada
+    def hay_usuarios() -> bool:
+        """¿Ya hay alguien que pueda entrar? (si no, el panel pide crear la contraseña). La contraseña de antes
+        (PANEL_CONTRASENA) se convierte sola en el usuario «Dueño»."""
+        conn = db.conectar(hilos=True)
+        try:
+            return usuarios.hay(conn)
+        finally:
+            conn.close()
 
     def clave_sesion() -> str:
         clave = config.cargar_secretos().get("PANEL_SESION")
@@ -228,14 +253,22 @@ def crear_app() -> FastAPI:
             config.guardar_secretos({"PANEL_SESION": clave})
         return clave
 
-    def abrir_sesion(respuesta: Response, resumen: str) -> Response:
-        respuesta.set_cookie(COOKIE, _token(clave_sesion(), resumen, ahora()), max_age=DIAS_SESION * 86400,
+    def abrir_sesion(respuesta: Response, u: usuarios.Usuario) -> Response:
+        respuesta.set_cookie(COOKIE, _token(clave_sesion(), u.id, u.clave, ahora()), max_age=DIAS_SESION * 86400,
                              httponly=True, samesite="strict")
         return respuesta
 
-    def autenticado(request: Request) -> bool:
-        return _token_valido(request.cookies.get(COOKIE, ""), config.cargar_secretos().get("PANEL_SESION"),
-                             contrasena(), ahora())
+    def usuario_de(request: Request, conn: sqlite3.Connection) -> usuarios.Usuario | None:
+        """El usuario de la cookie, si la sesión vale."""
+        valor = request.cookies.get(COOKIE, "")
+        uid = _uid_del_token(valor)
+        u = usuarios.por_id(conn, uid) if uid is not None else None
+        if u and _token_valido(valor, config.cargar_secretos().get("PANEL_SESION"), u.id, u.clave, ahora()):
+            return u
+        return None
+
+    def _ip(request: Request) -> str | None:
+        return request.client.host if request.client else None
 
     def pagina(request: Request, nombre: str, conn: sqlite3.Connection, codigo: int = 200, **datos) -> HTMLResponse:
         modo_prueba = config.leer(conn, "modo_prueba")
@@ -246,7 +279,7 @@ def crear_app() -> FastAPI:
         fila = conn.execute("SELECT modo, ultimo_latido FROM estado_bot WHERE id = 1").fetchone()
         sin_senal = bool(fila) and (not fila[1] or (ahora() - _fecha(fila[1])).total_seconds() > MIN_SIN_SENAL * 60)
         cabecera = {"modo_bot": ("apagado" if config.leer(conn, "apagado") else fila[0]) if fila else None, "pausado_bot": config.leer(conn, "orden_pausa"),
-                    "sin_senal_bot": sin_senal}
+                    "sin_senal_bot": sin_senal, "usuario": getattr(request.state, "usuario", None)}
         return plantillas.TemplateResponse(
             request, nombre, {"modo_prueba": modo_prueba, "seccion": nombre.split(".")[0], **cabecera, **datos},
             status_code=codigo,
@@ -261,9 +294,38 @@ def crear_app() -> FastAPI:
         if request.method not in METODOS_SIN_CAMBIOS and not _origen_valido(request):
             return Response("Este formulario no viene del panel del bot: no se ha hecho nada.", status_code=403,
                             media_type="text/plain; charset=utf-8")
-        if request.url.path.startswith(("/entrar", "/estaticos")) or autenticado(request):
+        ruta = request.url.path
+        if ruta.startswith(("/entrar", "/estaticos")):
             return await siguiente(request)
-        return RedirectResponse("/entrar", status_code=303)
+        conn = db.conectar(hilos=True)
+        try:
+            u = usuario_de(request, conn)
+            if not u:
+                return RedirectResponse("/entrar", status_code=303)
+            request.state.usuario = u
+            if not puede(u.rol, ruta):
+                auditoria.registrar(conn, ahora(), usuario=u.nombre, usuario_id=u.id, rol=u.rol,
+                                    accion_="Sin permiso: " + auditoria.accion(ruta)[0], ruta=ruta, ip=_ip(request))
+                return Response("Tu usuario no tiene permiso para esta parte del panel. Pídeselo al dueño de la cuenta.",
+                                status_code=403, media_type="text/plain; charset=utf-8")
+            # PLAN-PANEL-ADMIN A2: todo lo que cambia algo (y las descargas con datos) queda en «auditoria».
+            if request.method in METODOS_SIN_CAMBIOS and not auditoria.GET_AUDITADOS.match(ruta):
+                return await siguiente(request)
+            cuerpo = await request.body() if request.method not in METODOS_SIN_CAMBIOS else b""
+            antes = auditoria.instantanea(conn)
+            respuesta = await siguiente(request)
+            nombre, objeto = auditoria.accion(ruta)
+            datos = auditoria.datos_formulario(cuerpo)
+            datos["resultado"] = str(respuesta.status_code)
+            try:
+                auditoria.registrar(conn, ahora(), usuario=u.nombre, usuario_id=u.id, rol=u.rol, accion_=nombre,
+                                    ruta=ruta, objeto=objeto, datos=datos,
+                                    cambios=auditoria.diferencias(antes, auditoria.instantanea(conn)), ip=_ip(request))
+            except sqlite3.Error:
+                log.exception("No se pudo apuntar en la auditoría: %s %s", request.method, ruta)
+            return respuesta
+        finally:
+            conn.close()
 
     # ------------------------------------------------------------ login
 
@@ -272,40 +334,58 @@ def crear_app() -> FastAPI:
 
     @app.get("/entrar", response_class=HTMLResponse)
     def entrar_form(request: Request):
-        return plantillas.TemplateResponse(request, "entrar.html", {"error": None, "crear": not contrasena()})
+        return plantillas.TemplateResponse(request, "entrar.html", {"error": None, "crear": not hay_usuarios(),
+                                                                    "con_usuario": varios_usuarios()})
+
+    def varios_usuarios() -> bool:
+        conn = db.conectar(hilos=True)
+        try:
+            return len(usuarios.activos(conn)) > 1
+        finally:
+            conn.close()
 
     @app.post("/entrar")
-    def entrar(request: Request, contrasena_form: str = Form(alias="contrasena")):
-        clave = contrasena()
+    def entrar(request: Request, contrasena_form: str = Form(alias="contrasena"), usuario: str = Form(""),
+               conn=Depends(conexion)):
+        crear = not hay_usuarios()
         momento = _reloj()
         if momento < intentos["hasta"]:  # mientras dura la espera no se comprueba ninguna, ni la buena
             segundos = int(intentos["hasta"] - momento) + 1
             return plantillas.TemplateResponse(
                 request, "entrar.html", {"error": f"Demasiados intentos seguidos. Espera {segundos} segundos y vuelve "
-                                                  "a escribir la contraseña.", "crear": not clave}, status_code=429)
-        if not config.clave_coincide(contrasena_form, clave):
+                                                  "a escribir la contraseña.", "crear": crear,
+                                         "con_usuario": varios_usuarios()}, status_code=429)
+        u, motivo = usuarios.comprobar(conn, usuario, contrasena_form)
+        if not u:
             intentos["fallos"] += 1
             if intentos["fallos"] >= FALLOS_ANTES_DE_ESPERAR:
                 extra = intentos["fallos"] - FALLOS_ANTES_DE_ESPERAR
                 intentos["hasta"] = momento + min(ESPERA_FALLOS_SEG * 2 ** min(extra, 10), ESPERA_FALLOS_MAX_SEG)
-            return plantillas.TemplateResponse(request, "entrar.html", {"error": "Contraseña incorrecta", "crear": not clave},
+            if not crear:
+                auditoria.registrar(conn, ahora(), usuario=usuario.strip()[:40] or "(sin usuario)",
+                                    accion_="Contraseña incorrecta al entrar", ruta="/entrar", ip=_ip(request))
+            return plantillas.TemplateResponse(request, "entrar.html", {"error": motivo, "crear": crear,
+                                                                        "con_usuario": varios_usuarios()},
                                                status_code=401)
         intentos.update(fallos=0, hasta=0.0)
-        return abrir_sesion(RedirectResponse("/", status_code=303), clave)
+        usuarios.apuntar_acceso(conn, u.id, ahora())
+        auditoria.registrar(conn, ahora(), usuario=u.nombre, usuario_id=u.id, rol=u.rol, accion_="Entrar al panel",
+                            ruta="/entrar", ip=_ip(request))
+        return abrir_sesion(RedirectResponse("/", status_code=303), u)
 
     @app.post("/salir")
     def salir():
-        """Botón «Salir» (Ajustes): cambia la clave de las sesiones, así se cierra la sesión en este navegador y en
-        cualquier otro que la tuviera abierta. La contraseña no cambia."""
+        """Botón «Salir»: cambia la clave de las sesiones, así se cierra la sesión en este navegador y en
+        cualquier otro que la tuviera abierta (de todos los usuarios). Las contraseñas no cambian."""
         config.guardar_secretos({"PANEL_SESION": secrets.token_hex(32)})
         r = RedirectResponse("/entrar", status_code=303)
         r.delete_cookie(COOKIE, httponly=True, samesite="strict")
         return r
 
     @app.post("/entrar/crear")
-    def crear_contrasena(request: Request, nueva: str = Form(...), repetida: str = Form(...)):
-        """Primera vez: el panel pide crear la contraseña (solo si aún no hay ninguna)."""
-        if contrasena():
+    def crear_contrasena(request: Request, nueva: str = Form(...), repetida: str = Form(...), conn=Depends(conexion)):
+        """Primera vez: el panel pide crear la contraseña (solo si aún no hay ninguna). Queda como usuario «Dueño»."""
+        if hay_usuarios():
             return RedirectResponse("/entrar", status_code=303)
         error = None
         if len(nueva) < MIN_CONTRASENA:
@@ -314,10 +394,13 @@ def crear_app() -> FastAPI:
             error = "Las dos contraseñas no coinciden. Escríbelas otra vez."
         if error:
             return plantillas.TemplateResponse(request, "entrar.html", {"error": error, "crear": True}, status_code=400)
-        resumen = config.resumen_clave(nueva)
-        config.guardar_secretos({"PANEL_CONTRASENA": resumen})
+        u = usuarios.crear(conn, usuarios.NOMBRE_DUENO, "dueno", nueva, ahora())
+        # También en .env, como antes: si algún día se vuelve a una versión sin usuarios, la contraseña sigue valiendo.
+        config.guardar_secretos({"PANEL_CONTRASENA": u.clave})
+        auditoria.registrar(conn, ahora(), usuario=u.nombre, usuario_id=u.id, rol=u.rol,
+                            accion_="Crear la contraseña del panel", ruta="/entrar/crear", ip=_ip(request))
         # Inicio: la lista de lo que falta (cuenta, correo, landing, textos)
-        return abrir_sesion(RedirectResponse("/", status_code=303), resumen)
+        return abrir_sesion(RedirectResponse("/", status_code=303), u)
 
     # ------------------------------------------------------------ inicio
 
@@ -977,6 +1060,96 @@ def crear_app() -> FastAPI:
         with conn:
             conn.execute("UPDATE reels SET fijado_estado = 'manual' WHERE id = ?", (reel_id,))
         return RedirectResponse("/reels", status_code=303)
+
+    # ------------------------------------------------------------ usuarios (PLAN-PANEL-ADMIN A1)
+
+    def solo_admin(request: Request) -> usuarios.Usuario:
+        u = request.state.usuario  # el middleware ya comprobó que es Dueño o Soporte (RUTAS_ADMIN)
+        assert u.es_admin
+        return u
+
+    def ver_usuarios_(request: Request, conn: sqlite3.Connection, codigo: int = 200, **datos) -> HTMLResponse:
+        return pagina(request, "usuarios.html", conn, codigo=codigo, lista=usuarios.todos(conn), roles=usuarios.ROLES,
+                      yo=request.state.usuario, min_clave=usuarios.MIN_CLAVE,
+                      **{"error": None, "hecho": request.query_params.get("hecho", ""), **datos})
+
+    @app.get("/usuarios", response_class=HTMLResponse)
+    def ver_usuarios(request: Request, conn=Depends(conexion)):
+        solo_admin(request)
+        return ver_usuarios_(request, conn)
+
+    @app.post("/usuarios/nuevo", response_class=HTMLResponse)
+    def usuario_nuevo(request: Request, nombre: str = Form(""), rol: str = Form(""), clave: str = Form(""),
+                      conn=Depends(conexion)):
+        solo_admin(request)
+        try:
+            u = usuarios.crear(conn, nombre, rol, clave, ahora())
+        except usuarios.ErrorUsuario as e:
+            return ver_usuarios_(request, conn, codigo=400, error=str(e), escrito={"nombre": nombre, "rol": rol})
+        return RedirectResponse(f"/usuarios?hecho=creado-{u.id}", status_code=303)
+
+    @app.post("/usuarios/{uid}", response_class=HTMLResponse)
+    def usuario_cambiar(request: Request, uid: int, rol: str = Form(""), clave: str = Form(""), conn=Depends(conexion)):
+        solo_admin(request)
+        try:
+            usuarios.cambiar(conn, uid, rol=rol or None, clave=clave or None)
+        except usuarios.ErrorUsuario as e:
+            return ver_usuarios_(request, conn, codigo=400, error=str(e))
+        return RedirectResponse(f"/usuarios?hecho=cambiado-{uid}", status_code=303)
+
+    @app.post("/usuarios/{uid}/baja", response_class=HTMLResponse)
+    def usuario_baja(request: Request, uid: int, conn=Depends(conexion)):
+        yo = solo_admin(request)
+        try:
+            usuarios.dar_de_baja(conn, uid, yo.id)
+        except usuarios.ErrorUsuario as e:
+            return ver_usuarios_(request, conn, codigo=400, error=str(e))
+        return RedirectResponse(f"/usuarios?hecho=baja-{uid}", status_code=303)
+
+    # ------------------------------------------------------------ administración (PLAN-PANEL-ADMIN A3)
+
+    def _filtros(request: Request) -> dict:
+        q = request.query_params
+        try:
+            dias = min(max(int(q.get("dias", "7")), 1), 180)
+        except ValueError:
+            dias = 7
+        return {"origen": q.get("origen", "") if q.get("origen", "") in ("", "panel", "bot") else "",
+                "nivel": q.get("nivel", "") if q.get("nivel", "") in admin.NIVELES else "",
+                "quien": q.get("quien", "")[:40], "buscar": q.get("buscar", "")[:100], "dias": dias}
+
+    @app.get("/admin", response_class=HTMLResponse)
+    def ver_admin(request: Request, ver: str = "linea", conn=Depends(conexion)):
+        solo_admin(request)
+        ver = ver if ver in admin.PESTANAS else "linea"
+        momento, f = ahora(), _filtros(request)
+        datos: dict = {"ver": ver, "pestanas": admin.PESTANAS, "f": f, "niveles": admin.NIVELES,
+                       "tono_nivel": admin.TONO_NIVEL, "salud": admin.salud(conn, momento), "nombres_rol": usuarios.ROLES}
+        if ver == "linea":
+            datos.update(filas=admin.linea(conn, momento, **f), quienes=admin.quienes(conn))
+        elif ver == "errores":
+            datos.update(de_eventos=admin.errores_de_eventos(conn, momento, f["dias"]),
+                         de_logs=admin.errores_de_logs(admin.carpeta_logs(), momento, f["dias"]),
+                         finales=admin.finales_de_errores(admin.carpeta_logs()))
+        elif ver == "tiktok":
+            datos.update(avisos=admin.avisos_tiktok(conn, momento, max(f["dias"], 30)))
+        elif ver == "accesos":
+            datos.update(accesos=admin.accesos(conn, momento, max(f["dias"], 30)), lista=usuarios.todos(conn),
+                         roles=usuarios.ROLES)
+        return pagina(request, "admin.html", conn, **datos)
+
+    @app.get("/admin/linea.csv")
+    def admin_csv(request: Request, conn=Depends(conexion)):
+        solo_admin(request)
+        salida = io.StringIO()
+        w = csv.writer(salida)
+        w.writerow(["cuando", "origen", "quien", "rol", "que", "nivel", "detalle", "cambios", "ip"])
+        for r in admin.linea(conn, ahora(), **_filtros(request)):
+            w.writerow([_celda(x) for x in (r["cuando"], r["origen"], r["quien"], r["rol"], r["que"], r["nivel"],
+                                            r["detalle"], " | ".join(f"{k}: {a} → {b}" for k, a, b in r["cambios"]),
+                                            r["ip"])])
+        return Response("\ufeff" + salida.getvalue(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="administracion.csv"'})
 
     return app
 

@@ -790,3 +790,38 @@ html.con-js #form-correo.plegado { display: none; }
 .form-a-mano .boton-chico { white-space: normal; text-align: left; line-height: 1.25; padding-block: 6px; }
 @media (min-width: 761px) { .tabla-registro .col-usuario { min-width: 140px; } }
 .tabla-registro .col-detalle { min-width: 170px; max-width: 230px; }
+
+/* ------------------------------------------------------------------ usuarios y administración (29 nov) */
+.barra-usuario { padding: var(--e2) var(--e3) 0; }
+.barra-usuario-dentro { max-width: 1120px; margin: 0 auto; padding: 4px 16px; display: flex; flex-wrap: wrap; gap: 4px var(--e4);
+                        align-items: center; justify-content: space-between; font-size: var(--t-pequena); }
+.usuario-nombre { display: inline-flex; align-items: center; gap: 6px; color: var(--tenue); min-width: 0; }
+.usuario-nombre > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usuario-nombre .icono, .enlaces-usuario .icono { width: 16px; height: 16px; flex: none; }
+.enlaces-usuario { display: flex; flex-wrap: wrap; gap: 2px var(--e3); align-items: center; }
+.enlaces-usuario a { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; color: var(--tinta); text-decoration: none; }
+.enlaces-usuario a:hover, .enlaces-usuario a[aria-current="page"] { color: var(--cobre); text-decoration: underline; }
+.enlaces-usuario form { margin: 0; }
+.boton-salir { min-height: 32px; padding: 2px 12px; font-size: var(--t-pequena); background: transparent; color: var(--tinta);
+               border: 1px solid var(--borde-fuerte); box-shadow: none; }
+.boton-salir:hover { filter: none; background: var(--superficie-2); }
+.pestanas { display: flex; gap: var(--e2); flex-wrap: wrap; margin-bottom: var(--e4); }
+.form-filtros { display: flex; flex-wrap: wrap; gap: var(--e3); align-items: flex-end; padding: var(--e4) var(--e5); border-bottom: 1px solid var(--borde); }
+.form-filtros .campo { margin-top: 0; min-width: 140px; flex: 1 1 140px; }
+.form-filtros .campo-buscar { flex: 3 1 220px; }
+.cambios { margin: 6px 0 0; padding: 0; list-style: none; font-size: var(--t-pequena); color: var(--tenue); }
+.cambios li { overflow-wrap: anywhere; }
+.cambios del { color: var(--rojo); }
+.cambios ins { color: var(--verde); text-decoration: none; }
+.salud { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--e3); margin: 0; }
+.salud div { padding: var(--e3) var(--e4); border: 1px solid var(--borde); border-radius: 14px; min-width: 0; }
+.salud dt { font-size: var(--t-pequena); color: var(--tenue); }
+.salud dd { margin: 4px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.salud .mal dd { color: var(--rojo); }
+.texto-log { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; max-height: 360px; overflow: auto; background: var(--superficie-2);
+             padding: var(--e3); border-radius: 10px; margin: var(--e2) 0 0; }
+.formulario-usuario { display: flex; flex-wrap: wrap; gap: var(--e3); align-items: flex-end; }
+.formulario-usuario .campo { margin-top: 0; flex: 1 1 160px; }
+.acciones-usuario { display: flex; flex-wrap: wrap; gap: var(--e2); align-items: center; justify-content: flex-end; }
+.acciones-usuario form { display: inline-flex; gap: var(--e2); align-items: center; flex-wrap: wrap; }
+.acciones-usuario input, .acciones-usuario select { min-height: 40px; max-width: 170px; }

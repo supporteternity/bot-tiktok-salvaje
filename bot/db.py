@@ -178,6 +178,32 @@ MIGRACIONES: list[str] = [
     -- Botón «Comentar en público ahora» del Registro (27 nov): el comentario al que se contesta a mano.
     ALTER TABLE envios ADD COLUMN comentario_id TEXT;
     """,
+    """
+    -- Panel de administración (29 nov, PLAN-PANEL-ADMIN A1/A2): usuarios del panel y registro de quién hizo qué.
+    CREATE TABLE usuarios (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      nombre          TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      rol             TEXT NOT NULL,              -- dueno | equipo | soporte
+      clave           TEXT NOT NULL,              -- resumen pbkdf2 (config.resumen_clave)
+      activo          INTEGER NOT NULL DEFAULT 1,
+      creado_en       TEXT NOT NULL,
+      ultimo_acceso   TEXT
+    );
+    CREATE TABLE auditoria (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      usuario_id      INTEGER,
+      usuario         TEXT NOT NULL,              -- copia del nombre (por si después se borra el usuario)
+      rol             TEXT,
+      accion          TEXT NOT NULL,
+      ruta            TEXT,
+      objeto          TEXT,
+      datos           TEXT,                       -- JSON: lo que se envió (claves enmascaradas)
+      cambios         TEXT,                       -- JSON: {clave: [antes, después]} de ajustes y textos
+      ip              TEXT,
+      creado_en       TEXT NOT NULL
+    );
+    CREATE INDEX idx_auditoria_fecha ON auditoria(creado_en);
+    """,
 ]
 VERSION_ESQUEMA = len(MIGRACIONES)
 

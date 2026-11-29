@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+{% import "_comun.html" as c with context %}
+{% block titulo %}Administración{% endblock %}
+{%- macro nivel(n) -%}<span class="etiqueta tono-{{ tono_nivel.get(n, 'gris') }}">{{ niveles.get(n, n) }}</span>{%- endmacro -%}
+{%- macro captura(ruta) -%}{% if ruta %} <a class="enlace-captura" href="/capturas/{{ ruta.replace('\\', '/').split('/')[-1] }}" target="_blank" rel="noopener">{{ c.icono('externo') }}Ver captura</a>{% endif %}{%- endmacro -%}
+{% block contenido %}
+<div class="encabezado">
+  <div>
+    <h1>Administración</h1>
+    <p>Todo lo que pasa en esta instalación: lo que hace cada usuario en el panel, lo que hace el bot, los errores y los avisos de TikTok. Solo lo ven Dueño y Soporte.</p>
+  </div>
+  <a class="boton boton-secundario" href="/usuarios">{{ c.icono('usuarios') }}<span>Usuarios</span></a>
+</div>
+
+{% set s = salud %}
+{% if s.sin_latido or s.errores_24h or s.pausa_privados or s.poco_disco %}
+<div class="aviso aviso-ambar" role="status">{{ c.icono('alerta') }}<div><h2>Para revisar</h2><p>
+  {% if s.sin_latido %}El bot no da señales de vida desde hace {{ s.latido_hace }}. {% endif %}
+  {% if s.errores_24h %}{{ s.errores_24h }} {{ 'error o aviso grave' if s.errores_24h == 1 else 'errores o avisos graves' }} en las últimas 24 h (ver <a href="/admin?ver=errores">Errores y fallos</a>). {% endif %}
+  {% if s.pausa_privados %}Mensajes privados en pausa hasta {{ s.pausa_privados.hasta.isoformat() | local }} (aviso {{ s.pausa_privados.nivel }}). {% endif %}
+  {% if s.poco_disco %}Queda poco disco: {{ s.disco }}.{% endif %}
+</p></div></div>
+{% endif %}
+
+<nav class="pestanas" aria-label="Partes de Administración">
+  {% for clave, nombre in pestanas.items() %}
+  <a href="/admin?ver={{ clave }}" class="filtro-pildora" {% if ver == clave %}aria-current="true"{% endif %}>{{ nombre }}</a>
+  {% endfor %}
+</nav>
+
+{% if ver == 'linea' %}
+<div class="tarjeta tarjeta-tabla">
+  <form method="get" action="/admin" class="form-filtros">
+    <input type="hidden" name="ver" value="linea">
+    <div class="campo"><label for="f-origen">Quién</label>
+      <select id="f-origen" name="origen"><option value="">Panel y bot</option><option value="panel" {% if f.origen == 'panel' %}selected{% endif %}>Solo el panel (usuarios)</option><option value="bot" {% if f.origen == 'bot' %}selected{% endif %}>Solo el bot</option></select></div>
+    <div class="campo"><label for="f-quien">Usuario</label>
+      <select id="f-quien" name="quien"><option value="">Todos</option>{% for q in quienes %}<option {% if q == f.quien %}selected{% endif %}>{{ q }}</option>{% endfor %}</select></div>
+    <div class="campo"><label for="f-nivel">Nivel mínimo</label>
+      <select id="f-nivel" name="nivel"><option value="">Todos</option>{% for clave, nombre in niveles.items() %}<option value="{{ clave }}" {% if f.nivel == clave %}selected{% endif %}>{{ nombre }}</option>{% endfor %}</select></div>
+    <div class="campo"><label for="f-dias">Días</label>
+      <select id="f-dias" name="dias">{% for d in (1, 7, 30, 90, 180) %}<option {% if f.dias == d %}selected{% endif %}>{{ d }}</option>{% endfor %}</select></div>
+    <div class="campo campo-buscar"><label for="f-buscar">Buscar</label><input id="f-buscar" type="search" name="buscar" value="{{ f.buscar }}" placeholder="Texto, acción, @usuario…"></div>
+    <button class="secundario">{{ c.icono('buscar') }}<span>Filtrar</span></button>
+    <a class="boton boton-secundario" href="/admin/linea.csv?origen={{ f.origen }}&quien={{ f.quien | urlencode }}&nivel={{ f.nivel }}&dias={{ f.dias }}&buscar={{ f.buscar | urlencode }}">{{ c.icono('descargar') }}<span>CSV</span></a>
+  </form>
+  {% if filas %}
+  <table role="table">
+    <thead role="rowgroup"><tr role="row"><th scope="col">Cuándo</th><th scope="col">Quién</th><th scope="col">Qué</th><th scope="col">Nivel</th><th scope="col">Detalle</th></tr></thead>
+    <tbody role="rowgroup">
+    {% for r in filas %}
+    <tr role="row">
+      <td role="cell" class="col-fecha" data-titulo="Cuándo">{{ r.cuando | local }}</td>
+      <td role="cell" class="col-usuario" data-titulo="Quién">{% if r.origen == 'bot' %}<span class="tenue">Bot</span>{% else %}<strong>{{ r.quien }}</strong>{% if r.rol %} <span class="tenue pequena">({{ nombres_rol.get(r.rol, r.rol) }})</span>{% endif %}{% endif %}</td>
+      <td role="cell" data-titulo="Qué">{{ r.que }}</td>
+      <td role="cell" data-titulo="Nivel">{{ nivel(r.nivel) }}</td>
+      <td role="cell" class="col-detalle" data-titulo="Detalle">{{ r.detalle }}{{ captura(r.captura) }}
+        {%- if r.cambios %}<ul class="cambios">{% for k, a, b in r.cambios %}<li><strong>{{ k }}</strong>: <del>{{ a }}</del> → <ins>{{ b }}</ins></li>{% endfor %}</ul>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="vacio"><strong>Nada con estos filtros</strong><br>Prueba con más días o quita filtros.</p>{% endif %}
+</div>
+
+{% elif ver == 'errores' %}
+<section class="tarjeta tarjeta-tabla" aria-labelledby="t-err-bot">
+  <div class="tabla-cabeza"><h2 id="t-err-bot">Errores y avisos graves del bot ({{ f.dias }} días)</h2></div>
+  {% if de_eventos %}
+  <table role="table">
+    <thead role="rowgroup"><tr role="row"><th scope="col">Última vez</th><th scope="col">Qué</th><th scope="col">Veces</th><th scope="col">Nivel</th><th scope="col">Último detalle</th></tr></thead>
+    <tbody role="rowgroup">{% for g in de_eventos %}
+    <tr role="row"><td role="cell" class="col-fecha" data-titulo="Última vez">{{ g.ultima | local }}</td><td role="cell" class="col-usuario" data-titulo="Qué"><strong>{{ g.que }}</strong></td>
+      <td role="cell" data-titulo="Veces">{{ g.veces }} <span class="tenue pequena">(desde {{ g.primera | local }})</span></td><td role="cell" data-titulo="Nivel">{{ nivel(g.nivel) }}</td>
+      <td role="cell" class="col-detalle" data-titulo="Detalle">{{ g.detalle }}{{ captura(g.captura) }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="vacio"><strong>Sin errores</strong><br>Ningún error ni aviso grave en estos días.</p>{% endif %}
+</section>
+<section class="tarjeta tarjeta-tabla" aria-labelledby="t-err-log">
+  <div class="tabla-cabeza"><h2 id="t-err-log">Avisos y errores de los logs</h2><p class="tenue pequena">De <code>bot.log</code>, agrupados por mensaje.</p></div>
+  {% if de_logs %}
+  <table role="table">
+    <thead role="rowgroup"><tr role="row"><th scope="col">Última vez</th><th scope="col">Dónde</th><th scope="col">Veces</th><th scope="col">Nivel</th><th scope="col">Mensaje</th></tr></thead>
+    <tbody role="rowgroup">{% for g in de_logs %}
+    <tr role="row"><td role="cell" class="col-fecha" data-titulo="Última vez">{{ g.ultima | local }}</td><td role="cell" class="col-usuario" data-titulo="Dónde">{{ g.origen }}</td>
+      <td role="cell" data-titulo="Veces">{{ g.veces }}</td><td role="cell" data-titulo="Nivel">{{ nivel('aviso' if g.nivel == 'WARNING' else ('critico' if g.nivel == 'CRITICAL' else 'error')) }}</td>
+      <td role="cell" class="col-detalle" data-titulo="Mensaje">{{ g.mensaje }}{% if g.error %}<details><summary class="pequena">Detalle técnico</summary><pre class="texto-log">{{ g.error }}</pre></details>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="vacio"><strong>Nada en los logs</strong><br>Ningún aviso ni error en estos días.</p>{% endif %}
+</section>
+{% for fin in finales %}
+<section class="tarjeta" aria-label="Final de {{ fin.archivo }}">
+  <h2>Final de <code>{{ fin.archivo }}</code></h2>
+  <pre class="texto-log">{{ fin.texto }}</pre>
+</section>
+{% endfor %}
+
+{% elif ver == 'tiktok' %}
+<div class="tarjeta tarjeta-tabla">
+  <div class="tabla-cabeza"><h2>Avisos de TikTok</h2><p class="tenue pequena">Frenos, captchas, sesión, rechazos, privados que no llegan y pausas de privados (1 h → 4 h → 24 h).</p></div>
+  {% if avisos %}
+  <table role="table">
+    <thead role="rowgroup"><tr role="row"><th scope="col">Cuándo</th><th scope="col">Qué</th><th scope="col">Nivel</th><th scope="col">Detalle</th></tr></thead>
+    <tbody role="rowgroup">{% for a in avisos %}
+    <tr role="row"><td role="cell" class="col-fecha" data-titulo="Cuándo">{{ a.cuando | local }}</td><td role="cell" class="col-usuario" data-titulo="Qué"><strong>{{ a.que }}</strong></td>
+      <td role="cell" data-titulo="Nivel">{{ nivel(a.nivel) }}</td><td role="cell" class="col-detalle" data-titulo="Detalle">{{ a.detalle }}{{ captura(a.captura) }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="vacio"><strong>Sin avisos de TikTok</strong><br>Nada en los últimos 30 días.</p>{% endif %}
+</div>
+
+{% elif ver == 'salud' %}
+<section class="tarjeta" aria-labelledby="t-salud">
+  <h2 id="t-salud">Salud de la instalación</h2>
+  <dl class="salud" style="margin-top: 12px">
+    <div><dt>Estado del bot</dt><dd>{{ s.modo }}{% if s.mensaje %} · <span class="tenue">{{ s.mensaje }}</span>{% endif %}</dd></div>
+    <div class="{{ 'mal' if s.sin_latido }}"><dt>Última señal de vida</dt><dd>hace {{ s.latido_hace }} ({{ s.latido | local }})</dd></div>
+    <div><dt>Frenado hasta</dt><dd>{{ s.frenado_hasta | local }}</dd></div>
+    <div class="{{ 'mal' if s.pausa_privados }}"><dt>Pausa de privados</dt><dd>{% if s.pausa_privados %}hasta {{ s.pausa_privados.hasta.isoformat() | local }} (aviso {{ s.pausa_privados.nivel }}){% else %}no{% endif %}</dd></div>
+    <div><dt>Cola</dt><dd>{{ s.cola }} esperando</dd></div>
+    <div><dt>Últimas 24 h</dt><dd>{{ s.dm_24h }} privados · {{ s.acciones_24h }} acciones</dd></div>
+    <div class="{{ 'mal' if s.errores_24h }}"><dt>Errores graves (24 h)</dt><dd>{{ s.errores_24h }}</dd></div>
+    <div><dt>Versión</dt><dd>{{ s.version }} · esquema {{ s.esquema }}</dd></div>
+    <div><dt>Sistema</dt><dd>{{ s.sistema }} · Python {{ s.python }}</dd></div>
+    <div class="{{ 'mal' if s.poco_disco }}"><dt>Disco</dt><dd>{{ s.disco }}</dd></div>
+    <div><dt>Base de datos</dt><dd>{{ s.tam_db }}</dd></div>
+    <div><dt>Logs · capturas</dt><dd>{{ s.tam_logs }} · {{ s.tam_capturas }}</dd></div>
+    <div><dt>Carpeta de datos</dt><dd class="pequena">{{ s.carpeta_datos }}</dd></div>
+    <div><dt>Aviso a soporte por internet</dt><dd class="tenue">Todavía no (siguiente fase)</dd></div>
+  </dl>
+</section>
+
+{% elif ver == 'accesos' %}
+<section class="tarjeta tarjeta-tabla" aria-labelledby="t-usuarios">
+  <div class="tabla-cabeza"><h2 id="t-usuarios">Usuarios</h2><a class="boton boton-secundario" href="/usuarios">{{ c.icono('usuarios') }}<span>Gestionar</span></a></div>
+  <table role="table">
+    <thead role="rowgroup"><tr role="row"><th scope="col">Usuario</th><th scope="col">Rol</th><th scope="col">Último acceso</th><th scope="col">Estado</th></tr></thead>
+    <tbody role="rowgroup">{% for u in lista %}
+    <tr role="row"><td role="cell" class="col-usuario" data-titulo="Usuario"><strong>{{ u.nombre }}</strong></td><td role="cell" data-titulo="Rol">{{ roles.get(u.rol, u.rol) }}</td>
+      <td role="cell" class="col-fecha" data-titulo="Último acceso">{{ u.ultimo_acceso | local }}</td><td role="cell" data-titulo="Estado">{{ 'Activo' if u.activo else 'De baja' }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+</section>
+{% if accesos.fallos %}
+<div class="aviso aviso-ambar" role="status">{{ c.icono('alerta') }}<div><h2>Contraseñas incorrectas (30 días)</h2>
+  <p>{% for quien, n in accesos.fallos %}{{ quien }}: {{ n }}{% if not loop.last %} · {% endif %}{% endfor %}</p></div></div>
+{% endif %}
+<section class="tarjeta tarjeta-tabla" aria-labelledby="t-accesos">
+  <div class="tabla-cabeza"><h2 id="t-accesos">Entradas, salidas e intentos</h2></div>
+  {% if accesos.filas %}
+  <table role="table">
+    <thead role="rowgroup"><tr role="row"><th scope="col">Cuándo</th><th scope="col">Usuario</th><th scope="col">Qué</th><th scope="col">Desde</th></tr></thead>
+    <tbody role="rowgroup">{% for a in accesos.filas %}
+    <tr role="row"><td role="cell" class="col-fecha" data-titulo="Cuándo">{{ a.creado_en | local }}</td><td role="cell" class="col-usuario" data-titulo="Usuario"><strong>{{ a.usuario }}</strong></td>
+      <td role="cell" data-titulo="Qué">{% if a.nivel == 'aviso' %}{{ nivel('aviso') }} {% endif %}{{ a.accion }}</td><td role="cell" data-titulo="Desde">{{ a.ip or '—' }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="vacio"><strong>Sin accesos</strong></p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

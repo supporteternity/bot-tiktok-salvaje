@@ -1,0 +1,235 @@
+"""Usuarios del panel, registro de quién hizo qué y página de Administración (PLAN-PANEL-ADMIN A1–A3, 29 nov)."""
+
+import json
+import re
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from bot import config, usuarios
+from bot.ritmo import iso
+from panel import auditoria
+from panel.app import crear_app
+
+CLAVE = "clave-panel"
+
+
+def nuevo_cliente():
+    return TestClient(crear_app(), base_url="http://127.0.0.1")
+
+
+def entrar(c, clave=CLAVE, usuario=""):
+    return c.post("/entrar", data={"contrasena": clave, "usuario": usuario}, follow_redirects=False)
+
+
+@pytest.fixture
+def dueno(conn):
+    (config.carpeta_datos() / ".env").write_text(f"PANEL_CONTRASENA={CLAVE}\n", encoding="utf-8")
+    c = nuevo_cliente()
+    assert entrar(c).status_code == 303
+    return c
+
+
+def registros(conn, accion=None):
+    sql = "SELECT * FROM auditoria" + (" WHERE accion = ?" if accion else "") + " ORDER BY id"
+    return conn.execute(sql, (accion,) if accion else ()).fetchall()
+
+
+def crear_equipo(dueno, nombre="Carla", clave="equipo-123", rol="equipo"):
+    r = dueno.post("/usuarios/nuevo", data={"nombre": nombre, "rol": rol, "clave": clave}, follow_redirects=False)
+    assert r.status_code == 303, r.text
+    c = nuevo_cliente()
+    assert entrar(c, clave, nombre).status_code == 303
+    return c
+
+
+# ---------------------------------------------------------------- A1 · usuarios
+
+
+def test_la_contrasena_de_antes_pasa_a_ser_el_usuario_dueno(conn, dueno):
+    filas = usuarios.activos(conn)
+    assert [(f["nombre"], f["rol"]) for f in filas] == [("Dueño", "dueno")]
+    assert dueno.get("/", follow_redirects=False).status_code == 200
+    e = registros(conn, "Entrar al panel")
+    assert len(e) == 1 and e[0]["usuario"] == "Dueño" and e[0]["rol"] == "dueno"
+
+
+def test_primera_vez_la_contrasena_creada_es_el_usuario_dueno(conn):
+    c = nuevo_cliente()
+    r = c.post("/entrar/crear", data={"nueva": "segura123", "repetida": "segura123"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert [f["nombre"] for f in usuarios.activos(conn)] == ["Dueño"]
+    assert registros(conn, "Crear la contraseña del panel")
+    # Los datos del formulario nunca guardan la contraseña.
+    assert "segura123" not in json.dumps([dict(f) for f in registros(conn)])
+
+
+def test_con_varios_usuarios_se_pide_el_usuario_y_cada_uno_entra_con_el_suyo(conn, dueno):
+    assert 'name="usuario"' not in nuevo_cliente().get("/entrar").text  # con uno solo, como siempre
+    crear_equipo(dueno)
+    assert 'name="usuario"' in nuevo_cliente().get("/entrar").text
+    c = nuevo_cliente()
+    r = entrar(c, "equipo-123", "carla")  # el nombre no distingue mayúsculas
+    assert r.status_code == 303
+    assert entrar(nuevo_cliente(), "equipo-123", "Dueño").status_code == 401  # contraseña de otro usuario
+    assert entrar(nuevo_cliente(), CLAVE).status_code == 303  # sin usuario vale si la contraseña es de uno solo
+    fallos = registros(conn, "Contraseña incorrecta al entrar")
+    assert len(fallos) == 1 and fallos[0]["usuario"] == "Dueño"
+
+
+def test_el_equipo_no_entra_en_ajustes_correo_cuenta_ni_administracion(conn, dueno):
+    eq = crear_equipo(dueno)
+    for ruta in ("/ajustes", "/correo", "/cuenta", "/admin", "/usuarios", "/admin?ver=salud"):
+        assert eq.get(ruta, follow_redirects=False).status_code == 403, ruta
+    assert eq.post("/apagar", follow_redirects=False).status_code == 403
+    assert config.leer(conn, "apagado") is False  # no se hizo nada
+    assert eq.post("/velocidad", data={"nivel": 6, "acepto_riesgo": "1"}, follow_redirects=False).status_code == 403
+    for ruta in ("/", "/leads", "/textos", "/registro", "/reels"):
+        assert eq.get(ruta, follow_redirects=False).status_code == 200, ruta
+    assert eq.post("/pausar", follow_redirects=False).status_code == 303
+    assert config.leer(conn, "orden_pausa") is True
+    sin_permiso = [f for f in registros(conn) if f["accion"].startswith("Sin permiso")]
+    assert sin_permiso and all(f["usuario"] == "Carla" for f in sin_permiso)
+    pausa = registros(conn, "Pausar el bot")
+    assert pausa[-1]["usuario"] == "Carla" and pausa[-1]["rol"] == "equipo"
+    # El menú del equipo no enseña lo que no puede abrir.
+    inicio = eq.get("/").text
+    assert 'href="/ajustes"' not in inicio and 'href="/admin"' not in inicio
+    assert 'href="/admin"' in dueno.get("/").text
+
+
+def test_no_se_puede_quitar_el_ultimo_dueno_ni_darse_de_baja_a_si_mismo(conn, dueno):
+    yo = usuarios.activos(conn)[0]["id"]
+    assert dueno.post(f"/usuarios/{yo}/baja").status_code == 400
+    assert dueno.post(f"/usuarios/{yo}", data={"rol": "equipo"}).status_code == 400
+    assert usuarios.por_id(conn, yo).rol == "dueno"
+    crear_equipo(dueno, "Soporte", "soporte-123", "soporte")
+    sop = conn.execute("SELECT id FROM usuarios WHERE nombre = 'Soporte'").fetchone()[0]
+    assert dueno.post(f"/usuarios/{sop}/baja", follow_redirects=False).status_code == 303
+    assert entrar(nuevo_cliente(), "soporte-123", "Soporte").status_code == 401
+
+
+def test_cambiar_la_contrasena_cierra_las_sesiones_de_ese_usuario(conn, dueno):
+    eq = crear_equipo(dueno)
+    uid = conn.execute("SELECT id FROM usuarios WHERE nombre = 'Carla'").fetchone()[0]
+    assert dueno.post(f"/usuarios/{uid}", data={"rol": "equipo", "clave": "otra-clave-1"},
+                      follow_redirects=False).status_code == 303
+    assert eq.get("/", follow_redirects=False).status_code == 303  # su sesión ya no vale
+    assert dueno.get("/", follow_redirects=False).status_code == 200  # la del dueño sí
+    assert entrar(nuevo_cliente(), "otra-clave-1", "Carla").status_code == 303
+    cambio = registros(conn, "Cambiar un usuario")[-1]
+    assert "otra-clave-1" not in (cambio["datos"] or "") and auditoria.OCULTO in cambio["datos"]
+
+
+def test_soporte_recupera_el_acceso_escribiendo_una_contrasena_en_el_env(conn, dueno):
+    config.guardar_secretos({"PANEL_CONTRASENA": "rescate-77"})
+    assert entrar(nuevo_cliente(), "rescate-77").status_code == 303
+    assert entrar(nuevo_cliente(), CLAVE).status_code == 401
+    assert "rescate-77" not in (config.carpeta_datos() / ".env").read_text(encoding="utf-8")
+
+
+def test_cookie_de_antes_de_los_usuarios_pide_entrar_otra_vez(conn, dueno):
+    c = nuevo_cliente()
+    c.cookies.set("panel_bot", "9999999999.abc")
+    assert c.get("/", follow_redirects=False).headers["location"] == "/entrar"
+
+
+# ---------------------------------------------------------------- A2 · registro de quién hizo qué
+
+
+def test_guardar_ajustes_apunta_quien_y_que_cambio_antes_y_despues(conn, dueno):
+    datos = {"modo_publica": "solo_cerrados", "landing": "https://nueva-landing.com", "caducidad_dias": "0",
+             "palabras_ofensivas": "", "cuentas_equipo": "", "emails_alerta": "", "descanso_desde": "03:00",
+             "descanso_hasta": "05:00", "orden_cola": "llegada", "recordatorio_cada_dias": "1",
+             "max_respuestas_auto": "3", "palabras_humano": "", "palabras_interes": "", "emails_leads": "",
+             "webhook_leads": "", "seguimiento_espera_h": "24", "enlace_youtube": ""}
+    assert dueno.post("/ajustes", data=datos).status_code == 200
+    a = registros(conn, "Guardar Ajustes")[-1]
+    assert a["usuario"] == "Dueño" and a["ruta"] == "/ajustes"
+    cambios = json.loads(a["cambios"])
+    assert cambios["ajuste:landing"][1] == json.dumps("https://nueva-landing.com")
+    assert json.loads(a["datos"])["resultado"] == "200"
+
+
+def test_editar_un_texto_guarda_el_texto_de_antes_y_el_nuevo(conn, dueno):
+    with conn:
+        tid = conn.execute("INSERT INTO textos (tipo, contenido) VALUES ('dm', 'Hola {nombre}')").lastrowid
+    dueno.post(f"/textos/{tid}", data={"contenido": "Qué tal {nombre}, mira {landing}", "activo": "1"})
+    a = registros(conn, "Editar un texto")[-1]
+    assert a["objeto"] == str(tid)
+    (clave, (antes, despues)), = json.loads(a["cambios"]).items()
+    assert clave == f"texto:{tid}:dm" and antes == "Hola {nombre}" and despues.startswith("Qué tal")
+
+
+def test_descargar_los_leads_queda_apuntado(conn, dueno):
+    assert dueno.get("/leads.csv").status_code == 200
+    assert registros(conn, "Descargar los Leads (CSV)")
+
+
+def test_todas_las_rutas_que_cambian_algo_tienen_nombre_en_el_registro(conn):
+    """Si alguien añade un botón nuevo al panel, tiene que darle nombre en auditoria.ACCIONES (si no, en
+    Administración saldría la ruta tal cual). Igual se apunta: el middleware registra todo lo que no es GET."""
+    app = crear_app()
+    sin_nombre = []
+    for ruta in app.routes:
+        metodos = getattr(ruta, "methods", set()) or set()
+        if "POST" not in metodos or ruta.path == "/entrar":
+            continue
+        ejemplo = re.sub(r"\{[^}]+\}", "1", ruta.path)
+        if auditoria.accion(ejemplo)[0] == ejemplo:
+            sin_nombre.append(ruta.path)
+    assert sin_nombre == []
+
+
+def test_las_contrasenas_del_formulario_se_enmascaran():
+    d = auditoria.datos_formulario(b"correo=a%40b.com&contrasena=secreta&clave_soporte=x&nombre=Ana")
+    assert d == {"correo": "a@b.com", "contrasena": auditoria.OCULTO, "clave_soporte": auditoria.OCULTO, "nombre": "Ana"}
+
+
+# ---------------------------------------------------------------- A3 · página de Administración
+
+
+def test_administracion_ensena_panel_y_bot_juntos_con_filtros(conn, dueno):
+    ahora = iso(datetime.now(UTC))
+    with conn:
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('captcha', 'puzle en el chat', ?)", (ahora,))
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('pausa_privados', "
+                     "'Aviso 2: tampoco llegó. Pausa de 4 h', ?)", (ahora,))
+    dueno.post("/pausar")
+    html = dueno.get("/admin").text
+    assert "TikTok pidió un captcha" in html and "Pausar el bot" in html and "Pausa de 4 h" in html
+    solo_bot = dueno.get("/admin?origen=bot").text
+    assert "Pausar el bot" not in solo_bot and "puzle en el chat" in solo_bot
+    criticos = dueno.get("/admin?nivel=critico").text
+    assert "puzle en el chat" in criticos and "Pausa de 4 h" not in criticos
+    assert "Pausar el bot" in dueno.get("/admin?quien=Dueño").text
+    assert "puzle" in dueno.get("/admin?ver=tiktok").text
+    csv = dueno.get("/admin/linea.csv").text
+    assert "Pausar el bot" in csv and "captcha" in csv.lower()
+
+
+def test_errores_agrupa_los_del_bot_y_los_de_los_logs(conn, dueno):
+    logs = config.carpeta_datos() / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    momento = iso(datetime.now(UTC))
+    lineas = [json.dumps({"momento": momento, "nivel": "ERROR", "origen": "bot.ejecutor",
+                          "mensaje": f"No aparece el botón Mensaje de @persona{i}"}) for i in range(3)]
+    lineas.append(json.dumps({"momento": momento, "nivel": "INFO", "origen": "bot", "mensaje": "todo bien"}))
+    (logs / "bot.log").write_text("\n".join(lineas) + "\nlínea rota\n", encoding="utf-8")
+    (logs / "bot.errores.log").write_text("Traceback (most recent call last):\n  ValueError: algo\n", encoding="utf-8")
+    with conn:
+        for _ in range(2):
+            conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('error', 'timeout 30000 ms', ?)", (momento,))
+    html = dueno.get("/admin?ver=errores").text
+    assert "No aparece el botón Mensaje" in html and "todo bien" not in html
+    assert re.search(r">3<", html)  # tres veces, una sola fila
+    assert "Error del bot" in html and "ValueError: algo" in html
+
+
+def test_salud_y_accesos(conn, dueno):
+    html = dueno.get("/admin?ver=salud").text
+    assert "Salud de la instalación" in html and "Versión" in html
+    entrar(nuevo_cliente(), "mala")
+    html = dueno.get("/admin?ver=accesos").text
+    assert "Contraseña incorrecta al entrar" in html and "Entrar al panel" in html
