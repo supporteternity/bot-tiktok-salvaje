@@ -4,7 +4,6 @@ Este programa funciona en tu computadora y usa tu cuenta de TikTok desde Google 
 
 - le envía **un mensaje privado** con tu enlace y le responde **en público** («Revisa tus msj bro 🔥»). Por cada reel, una sola vez por persona aunque comente varias veces; si ya lo recibió y comenta en **otro reel** donde nunca había comentado, le llega otra vez (como mucho uno al día, y no si ya dejó su número);
 - si esa persona tiene los mensajes cerrados, o TikTok no deja que le llegue el mensaje (pasa con algunas cuentas nuevas o con los mensajes limitados), le responde en público con otro texto («Tírame msj bro 🔥»); cuando la persona escribe, el bot le manda el enlace en esa conversación;
-- si TikTok no deja pasar **3 mensajes privados seguidos**, el bot deja de intentarlos **24 horas** para cuidar la cuenta (cada intento alarga el bloqueo de TikTok): mientras tanto contesta en público invitando a escribir, te avisa por correo y lo verás en Inicio. Pasadas las 24 h prueba con uno; si llega, todo sigue normal;
 - si ya tenía la info y vuelve a comentar en el mismo reel, le recuerda en público que revise sus mensajes (como mucho una vez al día);
 - **lee tus mensajes privados**: si la persona deja su número, le contesta «Ya tenemos tu número…» y **te lo pasa** (correo al momento, página **Leads** y, si quieres, tu GoHighLevel); si pregunta o duda, le pide el número; si pregunta precios o se queja, **no le contesta y te avisa** para que le escriba alguien del equipo;
 - cuando tu equipo marca en **Leads** «Ya hablé con la persona», le escribe «Que rollo bro, ¿cómo te fue?»;
@@ -12,7 +11,7 @@ Este programa funciona en tu computadora y usa tu cuenta de TikTok desde Google 
 
 Los textos de tu instructivo ya vienen cargados; los puedes cambiar en **Textos**.
 
-Trabaja a ritmo de persona: hace pausas, descansa y nunca hace dos cosas a la vez. Si TikTok muestra un aviso, un captcha o pide verificar la cuenta, **el bot se para y te avisa por email**. Nunca intenta saltarse esos controles.
+Trabaja a ritmo de persona: hace pausas, descansa y nunca hace dos cosas a la vez. Si TikTok muestra un aviso, un captcha o pide verificar la cuenta, **el bot se para y te avisa por email**. 
 
 **¿Y si subes varios reels el mismo día?** No hay que hacer nada. El bot lee los comentarios de **todos tus reels juntos** (la lista de comentarios de TikTok Studio): cada 3–5 minutos cuando hay movimiento (un reel publicado hace menos de 3 horas o comentarios en la última media hora) y cada 6–12 minutos cuando está tranquilo, así que un reel nuevo entra solo en cuanto alguien comenta. Todos los comentarios van a **una sola fila**. Como dice tu instructivo, se atiende primero el **video más reciente** y, dentro de cada video, los comentarios con **más «me gusta»** (como «Populares»); en *Ajustes* puedes cambiarlo a «por orden de llegada». Quien comenta en varios reels recibe **un solo mensaje**. Además, cada 12 horas el bot repasa toda la lista de comentarios por si se le escapó alguno. El enlace del mensaje lleva el número del reel, así que en tu landing ves qué reel trae a cada persona. Más reels no hacen que el bot vaya más rápido: el ritmo lo marca la **velocidad de respuesta** que eliges en *Inicio*. Si llegan muchos comentarios, la cola crece y en *Inicio* ves cuánto tardará en vaciarse.
 
@@ -62,8 +61,7 @@ El bot usa su **propio Chrome**, separado del tuyo. Tu Chrome personal no se toc
 
 Mientras no conectes la cuenta, el panel dice **«Falta conectar tu cuenta de TikTok»** y el bot no hace nada. En la misma página puedes **volver a iniciar sesión** (si TikTok la cierra) o **desconectar** la cuenta para poner otra. También sigue estando el acceso «Iniciar sesión del bot» en el Escritorio, que hace lo mismo desde una ventana de Terminal.
 
-**Importante:**
-- Inicia sesión **una sola vez** y sin repetir intentos. Si TikTok dice **«Maximum number of attempts reached»**, espera unas horas (como mucho un día) y vuelve a intentarlo **una vez**.
+
 - No cierres ni uses la ventana de Chrome del bot mientras trabaja.
 
 **La ventana del bot se abre minimizada.** Cuando el bot arranca, su Chrome se queda minimizado en el Dock (Mac, icono «Google Chrome for Testing») o en la barra de tareas (Windows) y trabaja igual. Puedes usar la computadora y tu propio Chrome con normalidad.
@@ -165,7 +163,6 @@ Todos llegan de **«Bot de TikTok»** y el asunto empieza con un color, para enc
 |---|---|---|
 | 📊 **Ayer: N mensajes y N respuestas** (9:00 a. m., hora de Utah) | Lo que hizo ayer y cómo está la cola. | Nada. **Si una mañana no llega**, la computadora o el bot están apagados. |
 | 🟡 **Frenado por TikTok, vuelve solo…** | TikTok avisó de ir rápido. El bot baja el ritmo y espera 24 h (48 h si se repite). | Nada; vuelve solo. Si soporte ve en la captura que TikTok no avisó de nada (falsa alarma), lo quita con **«Quitar el freno (solo soporte)»** y su clave (ver *Para desarrollo*). |
-| 🟡 **TikTok no deja pasar los mensajes privados: pausa de 24 h** | TikTok no dejó pasar 3 privados seguidos (o rechazó uno «para proteger nuestra comunidad»). Durante 24 h el bot solo contesta en público (invitando a escribir) y a quien escribe le manda el enlace. | Nada. Si llega varios días seguidos, avisa a soporte. |
 | 🟡 **Pausa de 30 min por errores** | Falló varias veces seguidas y descansa. | Nada. Si llegan varios el mismo día, avisa a soporte. |
 | 🟡 **Estuvo N sin internet: ya sigue solo** | La computadora se quedó 30 minutos o más sin internet. Mientras tanto el bot no hizo nada y los comentarios esperaron en la cola. | Nada. Si pasa a menudo, revisa el wifi y que la computadora no se duerma. |
 | 🟡 **N personas esperan respuesta** | Entran más comentarios de los que se pueden atender. | Opcional: elegir una velocidad más rápida en *Inicio* (más riesgo) o limitar los días de antigüedad en *Ajustes*. |
