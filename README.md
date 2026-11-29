@@ -25,8 +25,6 @@ Trabaja a ritmo de persona: hace pausas, descansa y nunca hace dos cosas a la ve
 
 ## 2. Instalar (una sola vez)
 
-> ¿Tienes **Claude Code**? Puede instalarlo por ti: abre `INSTALAR-CON-CLAUDE-CODE.md` y sigue sus instrucciones.
-
 1. Descarga el bot desde el enlace que te mandamos (si es una página de GitHub: botón verde **«Code» → «Download ZIP»**) y **descomprímelo** (Mac: doble clic sobre el .zip; Windows: clic derecho → **«Extraer todo…»** → **«Extraer»**). Puede quedarse en Descargas: el instalador copia el bot solo a una carpeta segura, porque esas carpetas se limpian o se sincronizan y el bot dejaría de funcionar:
    - Mac: `Aplicaciones › Bot TikTok`, dentro de tu usuario (`~/Applications/Bot TikTok`).
    - Windows: `%LOCALAPPDATA%\Programs\Bot TikTok`.
