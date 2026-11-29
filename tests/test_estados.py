@@ -26,6 +26,7 @@ class PantallasFalsas:
     ya_hablados: set = field(default_factory=set)  # D36: chats donde ya hay mensajes nuestros
     ids_chat: list = field(default_factory=list)  # user_id que recibió enviar_dm / dm_ya_enviado (enlace directo)
     ultimo_aviso: tuple | None = None  # (texto, captura) de un aviso desconocido (D65)
+    acepto_solicitud: bool = False  # el último enviar_dm aceptó una solicitud (auditoría 28 nov)
 
     def _quiza_fallar(self, donde):
         if self.fallo_en == donde:
@@ -1015,3 +1016,25 @@ def test_aviso_desconocido_en_un_mensaje_posterior_queda_como_dudoso(entorno):
     hasta_parar(ej)
     assert conn.execute("SELECT estado FROM envios").fetchone()[0] == "dudoso"
     assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'aviso_chat'").fetchone()[0] == 1
+
+
+# ---------------------------------------------------------------- auditoría 28 nov
+
+
+def test_aceptar_una_solicitud_al_contestar_cuenta_como_accion(entorno):
+    conn, p, r, ej = entorno
+    p.acepto_solicitud = True
+    meter_comentario(conn, "c1", "ana")
+    hasta_parar(ej)
+    assert ("aceptar", "ok") in acciones(conn)
+
+
+def test_envio_que_sale_bien_tras_reintentos_no_conserva_el_error_anterior(entorno):
+    conn, p, r, ej = entorno
+    with conn:
+        conn.execute("INSERT INTO contactos (user_id, usuario) VALUES ('7001', 'ana')")
+        conn.execute("INSERT INTO envios (user_id, usuario, tipo, intentos, ultimo_error, creado_en, listo_desde, "
+                     "actualizado_en) VALUES ('7001', 'ana', 'dm', 2, 'no muestra el cuadro de texto', ?, ?, ?)",
+                     (*(ejecutor.iso(AHORA),) * 3,))
+    hasta_parar(ej)
+    assert tuple(conn.execute("SELECT estado, ultimo_error FROM envios").fetchone()) == ("enviado", None)

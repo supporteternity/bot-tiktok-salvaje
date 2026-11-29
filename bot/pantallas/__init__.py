@@ -72,6 +72,7 @@ class ErrorPantalla(Exception):
 
 class Pantallas(Protocol):
     ultimo_aviso: tuple[str, str | None] | None  # (texto, captura) del aviso desconocido del último enviar_dm
+    acepto_solicitud: bool  # el último enviar_dm aceptó una solicitud de mensajes para poder escribir
 
     def abrir_perfil(self, usuario: str) -> InfoPerfil: ...
 

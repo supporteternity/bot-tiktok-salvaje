@@ -482,7 +482,7 @@ def test_tras_un_envio_normal_no_queda_aviso_apuntado(tt, falso):
     "Only friends can send messages to each other",
     "The message couldn’t be sent due to receiver’s settings. We will resend the message once they update their permission.",
     "The account you are trying to contact has been suspended and may not be able to receive your message.",
-    "This account can’t send or receive messages due to multiple Community Guidelines violations.",
+    "Chat messages limit reached. You will not be able to send messages to this user.",
     "No se puede enviar el mensaje debido a la configuración de privacidad de este usuario",
 ])
 def test_avisos_conocidos_de_la_otra_persona_siguen_como_cerrado(texto):
@@ -568,3 +568,49 @@ def test_bandeja_sin_solicitudes_no_espera_de_mas(tt, falso):
     chats = tt.leer_bandeja()
     assert chats and not any(c.solicitud for c in chats)
     assert time.monotonic() - inicio < 6
+
+
+# ------------------------------------------------------------------ auditoría 28 nov
+
+
+@pytest.mark.parametrize("texto", [
+    "Message limit reached",
+    "You can't send or receive messages",
+    "This account can’t send or receive messages due to multiple Community Guidelines violations.",
+    "Has alcanzado el límite de mensajes",
+])
+def test_avisos_que_pueden_ser_de_nuestra_cuenta_no_cuentan_como_cerrado(texto):
+    """Pueden hablar de NUESTRA cuenta: si fueran «cerrado», el bot seguiría escribiendo a todos sin frenar."""
+    from bot.pantallas import chat
+    assert chat.clasificar_aviso(texto) == "desconocido"
+
+
+def test_solicitud_que_no_se_puede_aceptar_no_corta_la_bandeja(tt, falso):
+    falso.solicitudes = {"ana": "Hola, quiero info"}
+    falso.texto_aceptar = "Akzeptieren"  # el bot no lo reconoce: no pulsa nada, pero lee el chat
+    solicitud = [c for c in tt.leer_bandeja() if c.solicitud]
+    leido = tt.leer_chat(solicitud[0], aceptar=True)
+    assert leido.aceptada is False and [m.texto for m in leido.mensajes] == ["Hola, quiero info"]
+    assert falso.aceptadas == [] and falso.pulsados_mal == []
+
+
+def test_solicitudes_que_tardan_en_salir_tras_pulsar(tt, falso):
+    falso.solicitudes = {"ana": "Hola, quiero info"}
+    falso.solicitudes_lenta_ms = 2_500
+    assert [c.conv_id for c in tt.leer_bandeja() if c.solicitud] == ["0:1:111:1"]
+
+
+def test_conversacion_nueva_por_el_enlace_directo_no_apaga_el_atajo(tt, falso):
+    """Antes, tres seguidas (p. ej. bienvenidas a seguidores nuevos) apagaban el atajo para todo el día."""
+    falso.personas["nueva"].sin_seleccion = True
+    for _ in range(4):
+        tt.dm_ya_enviado("nueva", user_id="666")
+    assert tt.atajo.fallos == 0 and len(_directos(falso, "666")) == 4  # se sigue probando cada vez
+
+
+def test_aceptar_al_contestar_se_apunta(tt, falso):
+    falso.solicitudes = {"ana": "Hola, quiero info"}
+    tt.enviar_dm("ana", "Hola Ana", simulado=False)
+    assert tt.acepto_solicitud is True
+    tt.enviar_dm("vieja", "Hola", simulado=False)
+    assert tt.acepto_solicitud is False

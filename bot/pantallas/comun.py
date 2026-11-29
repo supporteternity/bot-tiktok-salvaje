@@ -34,6 +34,7 @@ class Contexto:
     asentar_ms: int = 5_000
     atajo: Any = None  # chat.Atajo: si el enlace directo al chat funciona (lo comparten todas las pantallas)
     ultimo_aviso: tuple[str, str | None] | None = None  # (texto, captura) de un aviso desconocido bajo el mensaje
+    acepto_solicitud: bool = False  # al ir a escribir, se aceptó una solicitud de mensajes (es otra acción)
 
     @property
     def pagina(self) -> Page:

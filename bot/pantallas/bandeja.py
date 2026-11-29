@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import re
 
-from bot.pantallas import ChatEnLista, ChatLeido, MensajeChat
+from bot.pantallas import ChatEnLista, ChatLeido, ErrorPantalla, MensajeChat
 from bot.pantallas.comun import Contexto, normalizar
 from bot.selectores import RE_BOTON_ACEPTAR, TEXTOS_SEGUIDOR_NUEVO, URL_MENSAJES, sel
 
@@ -58,11 +58,22 @@ def _abrir_solicitudes(ctx: Contexto, espera_ms: int = 0) -> bool:
     hay = ctx.aparece(entrada, espera_ms) if espera_ms else (entrada.count() > 0 and entrada.first.is_visible())
     if not hay:
         return False
+    antes = _ids_visibles(ctx)
     entrada.first.click()
     ctx.revisar()
     ctx.pagina.wait_for_timeout(ctx.rng.uniform(800, 1500))
-    ctx.aparece(ctx.loc(sel("chat_conversacion")), ctx.elemento_ms)
+    # Auditoría 28 nov: esperar a que CAMBIE la lista (las conversaciones normales ya estaban a la vista: esperar a
+    # «alguna conversación» volvía al instante y, con TikTok lento, se leía la lista vieja).
+    fin = ctx.elemento_ms
+    while fin > 0 and _ids_visibles(ctx) == antes:
+        ctx.pagina.wait_for_timeout(250)
+        fin -= 250
     return True
+
+
+def _ids_visibles(ctx: Contexto) -> list[str]:
+    items = ctx.loc(sel("chat_conversacion"))
+    return [items.nth(i).get_attribute("data-conv-id") or "" for i in range(min(items.count(), MAX_CHATS))]
 
 
 def leer_lista(ctx: Contexto) -> list[ChatEnLista]:
@@ -129,7 +140,12 @@ def leer_chat(ctx: Contexto, chat: ChatEnLista, aceptar: bool) -> ChatLeido:
     aceptada = False
     recuadro = ctx.loc(sel("chat_solicitud"))
     if aceptar and recuadro.count() and recuadro.first.is_visible():
-        aceptada = aceptar_solicitud(ctx)
+        try:
+            aceptada = aceptar_solicitud(ctx)
+        except ErrorPantalla as e:
+            # Auditoría 28 nov: sin esto, una solicitud que no se puede aceptar cortaba la lectura de TODA la bandeja
+            # en cada vuelta (y los chats de detrás no se leían nunca). Se leen sus mensajes igualmente.
+            log.warning("No se pudo aceptar la solicitud de %s: %s", chat.conv_id, e.detalle)
     mensajes = _mensajes(ctx)
     ctx.revisar()
     return ChatLeido(usuario=usuario, mensajes=mensajes, aceptada=aceptada)

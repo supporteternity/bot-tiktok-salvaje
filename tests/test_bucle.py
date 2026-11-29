@@ -151,9 +151,17 @@ def test_en_el_descanso_diario_se_borran_las_capturas_viejas(b, conn):
         ruta.write_text("x")
     hace_40_dias = reloj_sistema.time() - 40 * 86_400
     os.utime(vieja, (hace_40_dias, hace_40_dias))
+    with conn:
+        conn.execute("INSERT INTO eventos (tipo, detalle, captura, creado_en) VALUES ('error', 'c1: x', ?, ?)",
+                     (str(vieja), iso(T0)))
+        conn.execute("INSERT INTO eventos (tipo, detalle, captura, creado_en) VALUES ('error', 'c2: x', ?, ?)",
+                     (str(nueva), iso(T0)))
     ini, _ = b.ritmo.descanso_diario(T0 + timedelta(days=1))
     b.vuelta(ini + timedelta(minutes=5))
     assert not vieja.exists() and nueva.exists()
+    # Auditoría 28 nov: el Registro ya no enlaza la borrada (daba 404); la otra sigue.
+    capturas = dict(conn.execute("SELECT detalle, captura FROM eventos WHERE detalle IN ('c1: x', 'c2: x')").fetchall())
+    assert capturas == {"c1: x": None, "c2: x": str(nueva)}
 
 
 def test_autoprueba_fallida_avisa_por_email(b, conn):

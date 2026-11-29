@@ -245,12 +245,16 @@ AVISOS_CHAT: dict[str, tuple[str, ...]] = {
     "rechazado": (
         "this message violated", "este mensaje infringe", "este mensaje incumple", "este mensaje viola",
     ),
-    # → «cerrado»: es la OTRA persona la que no puede recibir (privacidad, solo amigos, cuenta suspendida, límite).
-    # Textos en inglés del repositorio 11AnJo/tiktok_dm; en español, supuestos (POR CALIBRAR).
+    # → «cerrado»: es la OTRA persona la que no puede recibir. Solo frases que la nombran SIN DUDA («this user», «el
+    # receptor», «la cuenta con la que intentas…»): auditoría 28 nov, «limit reached» o «can't send or receive
+    # messages» a secas también pueden ser de NUESTRA cuenta, y entonces tienen que caer en «desconocido» (captura y
+    # pausa), no aquí. Inglés del repositorio 11AnJo/tiktok_dm; español, supuesto (POR CALIBRAR).
     "cerrado": (
-        "privacy settings", "receiver's settings", "receiver's permission", "only friends", "has been suspended",
-        "can't send or receive messages", "limit reached",
-        "privacidad", "configuración del receptor", "configuracion del receptor", "solo los amigos", "solo amigos",
-        "ha sido suspendida", "fue suspendida", "no puede enviar ni recibir", "límite de mensajes", "limite de mensajes",
+        "this user's privacy settings", "this user is unable to receive", "due to receiver's settings",
+        "only friends can send messages", "the account you are trying to contact",
+        "you will not be able to send messages to this user",
+        "privacidad de este usuario", "este usuario no puede recibir", "configuración del receptor",
+        "configuracion del receptor", "solo los amigos pueden", "la cuenta con la que intentas",
+        "no podrás enviar mensajes a este usuario", "no podras enviar mensajes a este usuario",
     ),
 }

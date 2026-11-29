@@ -334,7 +334,12 @@ class Bucle:
         try:
             from bot import navegador  # aquí y no arriba: el bucle no necesita Playwright para nada más
 
-            navegador.limpiar_capturas()  # D65: una vez al día, en el descanso
+            borrados = set(navegador.limpiar_capturas())  # D65: una vez al día, en el descanso
+            if borrados:  # auditoría 28 nov: el Registro no debe enseñar «Ver captura» de una ya borrada (daba 404)
+                filas = self.conn.execute("SELECT id, captura FROM eventos WHERE captura IS NOT NULL").fetchall()
+                viejos = [(f[0],) for f in filas if f[1].replace("\\", "/").rsplit("/", 1)[-1] in borrados]
+                with self.conn:
+                    self.conn.executemany("UPDATE eventos SET captura = NULL WHERE id = ?", viejos)
         except Exception as e:  # noqa: BLE001 — limpiar nunca debe parar al bot
             log.warning("No se pudieron limpiar las capturas viejas: %s", e)
         try:

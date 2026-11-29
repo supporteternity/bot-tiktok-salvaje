@@ -62,22 +62,22 @@ DIAS_CAPTURAS = 30
 ARGS_CHROME = ("--mute-audio",)
 
 
-def limpiar_capturas(ahora: datetime | None = None, dias: int = DIAS_CAPTURAS) -> int:
-    """Borra las capturas de más de `dias` días. Devuelve cuántos archivos borró."""
+def limpiar_capturas(ahora: datetime | None = None, dias: int = DIAS_CAPTURAS) -> list[str]:
+    """Borra las capturas de más de `dias` días. Devuelve los nombres de los archivos borrados."""
     carpeta = config.carpeta_datos() / "capturas"
     if not carpeta.is_dir():
-        return 0
+        return []
     limite = (ahora or datetime.now()).timestamp() - dias * 86_400
-    borrados = 0
+    borrados: list[str] = []
     for archivo in carpeta.iterdir():
         try:
             if archivo.is_file() and archivo.suffix in (".png", ".html") and archivo.stat().st_mtime < limite:
                 archivo.unlink()
-                borrados += 1
+                borrados.append(archivo.name)
         except OSError as e:  # un archivo abierto en Windows, etc.: se intenta otro día
             log.warning("No se pudo borrar la captura %s: %s", archivo.name, e)
     if borrados:
-        log.info("Capturas de más de %d días borradas: %d archivos", dias, borrados)
+        log.info("Capturas de más de %d días borradas: %d archivos", dias, len(borrados))
     return borrados
 
 

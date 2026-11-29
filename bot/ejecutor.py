@@ -218,9 +218,12 @@ class Ejecutor:
             self._estado(cid, "dm_enviando", ahora)  # ANTES de pulsar enviar (§6)
             # D36: si ya tiene el enlace en el chat, no se repite… salvo D49 (otro reel: se le escribe a propósito).
             # A quien nunca le llegó (27 nov) sí se le mira el chat: si ya tiene el enlace, no se repite.
-            resultado = self.pantallas.enviar_dm(c["usuario"], texto, simulado=cfg["modo_prueba"],
-                                                 solo_si_nuevo=not otra_vez or c["resultado_contacto"] == NO_ENTREGADO,
-                                                 user_id=id_tiktok(c["user_id"]))
+            try:
+                resultado = self.pantallas.enviar_dm(c["usuario"], texto, simulado=cfg["modo_prueba"],
+                                                     solo_si_nuevo=not otra_vez or c["resultado_contacto"] == NO_ENTREGADO,
+                                                     user_id=id_tiktok(c["user_id"]))
+            finally:
+                self._apuntar_aceptacion(ahora)
         except AvisoTikTok as aviso:
             return self._por_aviso(cid, aviso, ahora)
         except (textos.SinTextos, textos.SinLanding) as e:
@@ -275,6 +278,14 @@ class Ejecutor:
         with self.conn:
             self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('privado_rechazado', ?, ?)",
                               (f"TikTok no dejó pasar el privado a @{usuario} (código 7195)", iso(ahora)))
+
+    def _apuntar_aceptacion(self, ahora: datetime) -> None:
+        """Auditoría 28 nov: si para escribir hubo que aceptar una solicitud de mensajes, es una acción más en TikTok
+        (como cuando la acepta la lectura de la bandeja): se apunta para que cuente en el ritmo."""
+        if getattr(self.pantallas, "acepto_solicitud", False):
+            with self.conn:
+                self.conn.execute("INSERT INTO acciones (tipo, resultado, hecho_en) VALUES ('aceptar', 'ok', ?)",
+                                  (iso(ahora),))
 
     def _apuntar_aviso(self, cid: str | None, usuario: str, ahora: datetime) -> None:
         """D65: el texto y la captura del aviso desconocido, para soporte. Con «<comentario>: …» el Registro del panel
@@ -558,9 +569,12 @@ class Ejecutor:
 
         self._envio_estado(e["id"], "enviando", ahora)  # ANTES de pulsar enviar (§6)
         try:
-            resultado = self.pantallas.enviar_dm(k["usuario"], texto, simulado=cfg["modo_prueba"],
-                                                 solo_si_nuevo=tipo in ("bienvenida", "dm", A_MANO),  # D36: el enlace, una vez
-                                                 user_id=id_tiktok(k["user_id"]))
+            try:
+                resultado = self.pantallas.enviar_dm(k["usuario"], texto, simulado=cfg["modo_prueba"],
+                                                     solo_si_nuevo=tipo in ("bienvenida", "dm", A_MANO),  # D36: una vez
+                                                     user_id=id_tiktok(k["user_id"]))
+            finally:
+                self._apuntar_aceptacion(ahora)
         except AvisoTikTok as aviso:
             if getattr(aviso, "sin_enviar", False):
                 self._envio_estado(e["id"], "pendiente", ahora)
@@ -607,7 +621,8 @@ class Ejecutor:
                  iso(ahora), int(seguidor), self._ms()))
             self.conn.execute("INSERT INTO mensajes (user_id, de, texto, clase, creado_en) VALUES (?, 'bot', ?, ?, ?)",
                               (k["user_id"], texto, tipo, iso(ahora)))
-            self._envio_estado(e["id"], final, ahora)
+            # Auditoría 28 nov: si salió bien tras reintentos, fuera la nota del error anterior (seguía en el Registro).
+            self._envio_estado(e["id"], final, ahora, **({} if final == "dudoso" else {"ultimo_error": None}))
             if tipo in ("dm", A_MANO, "bienvenida") and final != "dudoso":
                 reglas.marcar_contactado(self.conn, k["user_id"], "bienvenida" if tipo == "bienvenida" else "dm_enviado",
                                          ahora)

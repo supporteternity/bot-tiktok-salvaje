@@ -268,7 +268,7 @@ def texto_resumen(conn: sqlite3.Connection, ahora: datetime) -> tuple[str, str]:
     enviados = n("acciones", "hecho_en", "tipo='dm' AND resultado IN ('ok','simulado')")
     cerrados = n("acciones", "hecho_en", "tipo='dm' AND resultado='cerrado'")
     publicas = n("acciones", "hecho_en", "tipo IN ('respuesta','respuesta_alt') AND resultado IN ('ok','simulado')")
-    dudosos = n("acciones", "hecho_en", "tipo='dm' AND resultado='dudoso'")
+    dudosos = n("acciones", "hecho_en", "tipo='dm' AND resultado IN ('dudoso', 'aviso')")  # «aviso»: D65
     errores = n("eventos", "creado_en", "tipo='error'")
     saltados = conn.execute(
         "SELECT COUNT(*) FROM comentarios WHERE estado LIKE 'saltado_%' AND actualizado_en >= ? AND actualizado_en < ?", rango

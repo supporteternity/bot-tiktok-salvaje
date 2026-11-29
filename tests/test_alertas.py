@@ -160,6 +160,16 @@ def test_resumen_diario_a_las_9_de_utah_una_vez(conn, correo):
     assert correo[0]["Subject"].startswith("📊 Bot de TikTok · Ayer: 1 mensaje y 1 respuesta")
 
 
+def test_resumen_cuenta_los_avisos_desconocidos_como_no_llegados(conn, correo):
+    """Auditoría 28 nov: un privado con aviso desconocido (D65) es «no llegó»; el resumen decía 0."""
+    ayer = AHORA - timedelta(days=1)
+    with conn:
+        conn.execute("INSERT INTO acciones (tipo, resultado, hecho_en) VALUES ('dm','aviso',?), ('dm','dudoso',?)",
+                     (iso(ayer), iso(ayer)))
+    assert alertas.revisar_resumen(conn, AHORA)
+    assert "Para revisar a mano: 2" in correo[0].get_body().get_content()
+
+
 def test_resumen_no_sale_antes_de_las_9(conn, correo):
     temprano = AHORA.replace(hour=14)  # 07:00 en Utah
     assert not alertas.revisar_resumen(conn, temprano)

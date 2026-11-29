@@ -128,9 +128,9 @@ def test_borra_las_capturas_de_mas_de_30_dias(datos):
         ruta.write_text("x")
         t = (ahora - timedelta(days=dias)).timestamp()
         os.utime(ruta, (t, t))
-    assert navegador.limpiar_capturas(ahora) == 2
+    assert sorted(navegador.limpiar_capturas(ahora)) == ["vieja.html", "vieja.png"]
     assert sorted(a.name for a in carpeta.iterdir()) == ["nueva.png", "otra-cosa.txt"]
 
 
 def test_sin_carpeta_de_capturas_no_falla(datos):
-    assert navegador.limpiar_capturas() == 0
+    assert navegador.limpiar_capturas() == []

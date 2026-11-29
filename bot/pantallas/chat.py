@@ -192,6 +192,12 @@ def _abrir_directo(ctx: Contexto, usuario: str, user_id: str) -> bool:
             motivo = "se abrió el chat de otra persona"
         elif _conversacion_abierta_es_de(ctx, user_id):
             return True
+        elif not ctx.loc(sel("chat_conversacion_abierta")).count():
+            # Auditoría 28 nov: conversación nueva (nunca habíais hablado): cabecera vacía y nada seleccionado en la
+            # lista. No se puede confirmar, pero no es que el enlace falle: se va por el perfil sin contar fallo
+            # (si no, tres bienvenidas seguidas apagaban el atajo para todo el día).
+            log.info("Enlace directo al chat con @%s: conversación nueva, se abre desde su perfil", usuario)
+            return False
         else:
             motivo = "no se pudo confirmar que el chat abierto es el suyo"
     except AvisoTikTok:
@@ -217,6 +223,7 @@ def _editor_o_cerrado(ctx: Contexto, usuario: str, aceptar: bool = False) -> boo
 
         if not aceptar_solicitud(ctx):
             raise ctx.error(f"No se pudo aceptar la solicitud de mensajes de @{usuario}")
+        ctx.acepto_solicitud = True  # el ejecutor la apunta como acción (cuenta para el ritmo; auditoría 28 nov)
         log.info("Solicitud de mensajes de @%s aceptada para poder contestarle", usuario)
     ctx.revisar()
     return editor.count() > 0 and editor.first.is_visible()

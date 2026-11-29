@@ -37,6 +37,7 @@ class Persona:
     # Texto del aviso rojo bajo el mensaje (mensajes="no_entrega" o "aviso_tarde"). Por defecto, uno de privacidad.
     aviso_texto: str = "Cannot send messages due to this user's privacy settings"
     directo_otra: str | None = None  # el enlace directo a su chat abre la conversación de esta otra persona
+    sin_seleccion: bool = False  # al abrir su chat, TikTok no deja ninguna conversación seleccionada en la lista
 
 
 @dataclass
@@ -65,6 +66,8 @@ class FalsoTikTok:
     bandeja_lenta_ms: int = 0  # como la real: la lista sale primero vacía (barras grises) y se rellena después
     aceptadas: list[str] = field(default_factory=list)
     pulsados_mal: list[str] = field(default_factory=list)  # «Bloquear» / «Eliminar» de una solicitud (nunca debe pasar)
+    texto_aceptar: str = "Aceptar"  # texto del botón de aceptar (otro idioma: el bot no lo reconoce)
+    solicitudes_lenta_ms: int = 0  # tras pulsar «Solicitudes de mensajes», cuánto tarda en cambiar la lista
     enviados: list[dict] = field(default_factory=list)
     publicados: list[dict] = field(default_factory=list)
     visitas: list[str] = field(default_factory=list)
@@ -215,7 +218,8 @@ if (editor) editor.addEventListener('keydown', async (e) => {
         abierta = self.personas.get(p.conv_abierta or "", p)
         conversaciones = "".join(
             f'<div data-e2e="dm-new-conversation-item" data-conv-id="0:1:{x.user_id}:1" '
-            f'aria-selected="{"true" if x is abierta else "false"}">{x.usuario}</div>' for x in self.personas.values())
+            f'aria-selected="{"true" if x is abierta and not p.sin_seleccion else "false"}">{x.usuario}</div>'
+            for x in self.personas.values())
         cuerpo = (f'<div data-e2e="dm-new-conversation-list">{conversaciones}</div>'
                   f'<div data-e2e="dm-new-chatbox"><p data-e2e="chat-uniqueid">@{"" if p.nueva else p.usuario}</p>'
                   f'<div data-e2e="dm-new-message-list" role="log" aria-live="polite">{previos}</div>{abajo}</div>{script}{lento}')
@@ -225,10 +229,13 @@ if (editor) editor.addEventListener('keydown', async (e) => {
         detalle = {"statusCode": 0, "userInfo": {"user": {"id": uid, "uniqueId": quien}}}
         return self._pagina(cuerpo, detalle if desde_perfil else None)
 
+    def _recuadro_js(self) -> str:
+        return RECUADRO_JS.replace(">Aceptar</div>", f">{self.texto_aceptar}</div>")
+
     def _recuadro_o_editor(self, p: "Persona") -> str | None:
         """Solicitud sin aceptar (la persona escribió primero): recuadro en lugar del cuadro de texto."""
         if p.usuario in self.solicitudes and p.usuario not in self.aceptadas:
-            return f"<script>{RECUADRO_JS}</script>"
+            return f"<script>{self._recuadro_js()}</script>"
         return None
 
     def _bandeja(self) -> str:
@@ -249,7 +256,7 @@ function pintar(items, cabecera) {
   lista.innerHTML = cabecera + items.map(x => `<div data-e2e="dm-new-conversation-item" data-conv-id="${x.conv}"
     aria-selected="false"><p data-e2e="dm-new-conversation-nickname">${x.nombre}</p></div>`).join('');
   const sol = lista.querySelector('#sol');
-  if (sol) sol.addEventListener('click', () => pintar(sols, ''));
+  if (sol) sol.addEventListener('click', () => setTimeout(() => pintar(sols, ''), %(sol_lenta)d));
   lista.querySelectorAll('[data-e2e="dm-new-conversation-item"]').forEach((el, i) =>
     el.addEventListener('click', () => abrir(items[i])));
 }
@@ -262,7 +269,7 @@ function abrir(x) {
 }
 setTimeout(() => pintar(normales, sols.length ? '<div id="sol">Solicitudes de mensajes</div>' : ''), %(lenta)d);
 </script>""" % {"normales": json.dumps(normales), "sols": json.dumps(sols), "cuenta": json.dumps(self.cuenta),
-       "lenta": self.bandeja_lenta_ms, "recuadro": RECUADRO_JS}
+       "lenta": self.bandeja_lenta_ms, "recuadro": self._recuadro_js(), "sol_lenta": self.solicitudes_lenta_ms}
         gris = '<div style="height:20px;margin:8px;background:#eee"></div>' * 5  # barras grises mientras carga
         return self._pagina(f'<div data-e2e="dm-new-conversation-list">{gris}</div>'
                             '<div data-e2e="dm-new-chatbox"></div>' + script)
