@@ -4,6 +4,7 @@ Este programa funciona en tu computadora y usa tu cuenta de TikTok desde Google 
 
 - le envía **un mensaje privado** con tu enlace y le responde **en público** («Revisa tus msj bro 🔥»). Por cada reel, una sola vez por persona aunque comente varias veces; si ya lo recibió y comenta en **otro reel** donde nunca había comentado, le llega otra vez (como mucho uno al día, y no si ya dejó su número);
 - si esa persona tiene los mensajes cerrados, o TikTok no deja que le llegue el mensaje (pasa con algunas cuentas nuevas o con los mensajes limitados), le responde en público con otro texto («Tírame msj bro 🔥»); cuando la persona escribe, el bot le manda el enlace en esa conversación;
+- si TikTok no deja pasar **10 mensajes privados seguidos** (o rechaza uno «para proteger nuestra comunidad»), el bot deja de intentarlos y **espera 1 h**; si salta otro aviso, **espera 4 h**, y si salta otro, **24 h**. Mientras tanto contesta en público invitando a escribir. Cuando un privado vuelve a llegar, todo sigue normal y la próxima espera vuelve a ser de 1 h. Todos los avisos quedan registrados en **Administración**;
 - si ya tenía la info y vuelve a comentar en el mismo reel, le recuerda en público que revise sus mensajes (como mucho una vez al día);
 - **lee tus mensajes privados**: si la persona deja su número, le contesta «Ya tenemos tu número…» y **te lo pasa** (correo al momento, página **Leads** y, si quieres, tu GoHighLevel); si pregunta o duda, le pide el número; si pregunta precios o se queja, **no le contesta y te avisa** para que le escriba alguien del equipo;
 - cuando tu equipo marca en **Leads** «Ya hablé con la persona», le escribe «Que rollo bro, ¿cómo te fue?»;
@@ -70,7 +71,7 @@ Mientras no conectes la cuenta, el panel dice **«Falta conectar tu cuenta de Ti
 
 ## 4. El panel
 
-Abre **«Panel del bot»** (o ve a `http://127.0.0.1:8765` en tu navegador) y entra con tu contraseña. Solo funciona en esa computadora.
+Abre **«Panel del bot»** (o ve a `http://127.0.0.1:8765` en tu navegador) y entra con tu contraseña (si hay varios usuarios, también con tu nombre de usuario; ver *Usuarios*). Solo funciona en esa computadora.
 
 **Modo claro u oscuro:** el botón de arriba a la derecha (🌙 *Modo oscuro* / ☀️ *Modo claro*) cambia el panel con un clic, y el navegador lo recuerda. Si nunca lo pulsas, el panel usa el mismo modo que la computadora.
 
@@ -82,7 +83,7 @@ Abre **«Panel del bot»** (o ve a `http://127.0.0.1:8765` en tu navegador) y en
 - **Antes de que el bot pueda trabajar:** mientras falte algo (el correo de alertas, la landing o algún texto necesario), Inicio muestra una lista con lo que falta y un botón para ir a cada sitio. Cuando está todo, desaparece.
 - **Pausar / Reanudar:** para el bot **un rato** (sigue abierto, con su ventana de Chrome) o lo pone en marcha. «Reanudar» también es el botón que hay que pulsar después de resolver un captcha o de volver a iniciar sesión.
 - **Apagar el bot / Encender:** «Apagar el bot» (debajo de Pausar, pide confirmación) lo apaga **del todo**: cierra su ventana de Chrome, deja de escribir y la computadora ya puede dormir. **Sigue apagado aunque reinicies la computadora.** Los comentarios nuevos se quedan esperando y se atienden al pulsar **«Encender»**. El panel sigue disponible para volver a encenderlo. No cierres la ventana de Chrome del bot a mano para apagarlo: el sistema la vuelve a abrir.
-- **Avisos:** si TikTok no está dejando pasar los mensajes privados («Mensajes privados en pausa hasta…») o si **no te están llegando los correos de aviso** (con el motivo y un enlace para revisar el correo).
+- **Avisos:** si TikTok no está dejando pasar los mensajes privados («Mensajes privados en pausa hasta…», con el número de aviso y la espera: 1 h, 4 h o 24 h) o si **no te están llegando los correos de aviso** (con el motivo y un enlace para revisar el correo).
 - **Cola:** cuántos comentarios esperan, cuánto lleva esperando el más antiguo y cuánto se tardaría en atenderlos.
 - **Velocidad de respuesta:** eliges cada cuánto envía el bot un mensaje: cada ~9 min, ~4 min, **~2,5 min (recomendada, con la que empieza)**, ~1,5 min, ~1 min o ~40 s. Debajo de cada una ves cuánto tardaría en atender a 20 personas. Las tres más rápidas están en rojo: pueden hacer que TikTok frene o bloquee la cuenta, y para guardarlas hay que marcar «Entiendo el riesgo». Si TikTok avisa, el bot va más despacio solo.
 - **Máximo de mensajes privados al día:** 40, 60, **100 (recomendado, con el que empieza)**, 150 o 250. Quien no entra hoy queda en la cola para mañana. Por encima de 100 está en rojo y hay que marcar «Entiendo el riesgo»: lo que más vigila TikTok es el total de mensajes al día a gente que no te sigue.
@@ -148,6 +149,29 @@ Si en **Inicio** ves el aviso rojo **«Falta configurar el correo de alertas»**
 - **«Enviar mensaje privado ahora»:** sale en cada persona a la que no le llegó el mensaje privado (TikTok no lo dejó pasar, tenía los mensajes cerrados o solo se le contestó en público). Al pulsarlo, el bot le manda **en unos segundos** el mensaje privado de *Textos* (sin esperar su turno) y la fila dice cómo fue: enviado, o que TikTok tampoco lo dejó pasar. Si el bot está en pausa o frenado, sale cuando vuelva a trabajar. Úsalo con cabeza: cada intento que TikTok rechaza puede alargar su bloqueo.
 - **Reels:** los reels que el bot vigila y la **palabra clave** de cada uno (sale sola del texto del video, «Comenta "VENTAS"…»; la puedes cambiar). El bot responde a todos los comentarios igual: la palabra solo sirve para saber de qué video vino cada lead. Cuando fijes el comentario en uno, pulsa «Ya lo fijé» para llevar la cuenta.
 
+### Usuarios
+
+Debajo de la cabecera ves con qué usuario has entrado, y los enlaces **Administración**, **Usuarios** y **Salir**.
+
+- Al instalar (o al actualizar desde una versión anterior), la contraseña del panel es la del usuario **«Dueño»**. Mientras haya un solo usuario se entra como siempre, solo con la contraseña.
+- En **Usuarios** el dueño puede dar de alta a más personas, cada una con su nombre, su contraseña y un rol:
+  - **Dueño** y **Soporte:** pueden hacerlo todo.
+  - **Equipo:** Inicio (ver, pausar y reanudar), Leads, Textos, Registro y Reels. No puede tocar Ajustes, Correo, la cuenta de TikTok, la velocidad, los usuarios ni Administración.
+- También se cambia el rol o la contraseña de alguien y se da de baja a quien ya no debe entrar. Siempre tiene que quedar al menos un Dueño.
+- Con varios usuarios, la pantalla de entrada pide **usuario y contraseña**.
+
+### Administración
+
+Solo para Dueño y Soporte. Muestra **todo lo que pasa** en la instalación:
+
+- **Línea de tiempo:** lo que hace cada usuario en el panel (quién, qué y cuándo; en Ajustes y Textos, el valor de antes y el de después) y lo que hace el bot, por fecha. Se filtra por usuario, nivel (info, aviso, error, crítico), días o texto, y se exporta a CSV.
+- **Errores y fallos:** agrupados, con cuántas veces pasó, la primera y la última vez y la captura si la hay.
+- **Avisos de TikTok:** frenos, captchas, sesión cerrada, privados que no llegan y cada pausa de privados (1 h, 4 h, 24 h).
+- **Salud:** estado del bot, última señal de vida, cola, versión, sistema y espacio en disco.
+- **Usuarios y accesos:** quién entró, contraseñas incorrectas e intentos de entrar donde su rol no le deja.
+
+Las contraseñas nunca quedan escritas en el registro. Se guarda 180 días.
+
 ## 5. Los emails del bot
 
 Todos llegan de **«Bot de TikTok»** y el asunto empieza con un color, para encontrarlos de un vistazo entre muchos correos:
@@ -161,6 +185,7 @@ Todos llegan de **«Bot de TikTok»** y el asunto empieza con un color, para enc
 |---|---|---|
 | 📊 **Ayer: N mensajes y N respuestas** (9:00 a. m., hora de Utah) | Lo que hizo ayer y cómo está la cola. | Nada. **Si una mañana no llega**, la computadora o el bot están apagados. |
 | 🟡 **Frenado por TikTok, vuelve solo…** | TikTok avisó de ir rápido. El bot baja el ritmo y espera 24 h (48 h si se repite). | Nada; vuelve solo. Si soporte ve en la captura que TikTok no avisó de nada (falsa alarma), lo quita con **«Quitar el freno (solo soporte)»** y su clave (ver *Para desarrollo*). |
+| 🟡 **TikTok no deja pasar los mensajes privados: pausa de 1 h / 4 h / 24 h (aviso N)** | TikTok no deja pasar 10 privados seguidos (o rechazó uno «para proteger nuestra comunidad»). El bot espera 1 h; si al volver a probar tampoco llega, 4 h, y después 24 h. Mientras tanto solo contesta en público, invitando a escribir. | Nada. Si llega varios días seguidos, avisa a soporte. |
 | 🟡 **Pausa de 30 min por errores** | Falló varias veces seguidas y descansa. | Nada. Si llegan varios el mismo día, avisa a soporte. |
 | 🟡 **Estuvo N sin internet: ya sigue solo** | La computadora se quedó 30 minutos o más sin internet. Mientras tanto el bot no hizo nada y los comentarios esperaron en la cola. | Nada. Si pasa a menudo, revisa el wifi y que la computadora no se duerma. |
 | 🟡 **N personas esperan respuesta** | Entran más comentarios de los que se pueden atender. | Opcional: elegir una velocidad más rápida en *Inicio* (más riesgo) o limitar los días de antigüedad en *Ajustes*. |
@@ -219,8 +244,9 @@ Las copias de seguridad están dentro, en `copias/`.
 ## 10. Problemas frecuentes
 
 - **El panel no abre:** reinicia la computadora (el panel arranca solo). Si sigue igual, avisa al soporte.
-- **Olvidaste la contraseña del panel:** avisa al soporte. La contraseña no se puede leer (en el archivo `.env` de la carpeta de datos solo hay un resumen cifrado): soporte borra la línea `PANEL_CONTRASENA=` y, al abrir el panel, pide crear una nueva. Los textos, ajustes y la cuenta de TikTok no se tocan.
-- **El panel vuelve a pedir la contraseña:** pasa cada 30 días o después de pulsar «Salir» (al final de Ajustes). Es normal.
+- **Alguien del equipo olvidó su contraseña:** el dueño le pone una nueva en **Usuarios**.
+- **El dueño olvidó la contraseña del panel:** avisa al soporte. La contraseña no se puede leer (en el archivo `.env` de la carpeta de datos solo hay un resumen cifrado): soporte escribe una contraseña nueva en la línea `PANEL_CONTRASENA=` y, al abrir el panel, esa pasa a ser la del usuario «Dueño» (y se guarda cifrada). Los textos, ajustes, usuarios y la cuenta de TikTok no se tocan.
+- **El panel vuelve a pedir la contraseña:** pasa cada 30 días o después de pulsar «Salir» (debajo de la cabecera o al final de Ajustes), y una vez al actualizar a la versión con usuarios. Es normal.
 - **No llegan los emails:** revisa la carpeta de spam. En el panel, en **Correo**, pulsa otra vez **«Guardar y enviar correo de prueba»**: si algo falla, te dice qué es.
 
 ---
