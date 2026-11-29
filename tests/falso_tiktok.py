@@ -293,8 +293,13 @@ setTimeout(() => pintar(normales, sols.length ? '<div id="sol">Solicitudes de me
         # Formato real de /tiktokstudio/api/web/commentsV2 (capturado el 25 nov 2026).
         return {"hasMore": cursor + tam < len(todos), "cursor": str(cursor + len(trozo)),
                 "comments": [{"commentId": c.cid, "text": c.texto, "createTime": c.create_time, "item": {"itemId": r, "createTime": str(self.publicado)},
-                              "user": {"uid": f"id-{c.usuario}", "uniqueId": c.usuario, "nickname": c.usuario}}
+                              "user": {"uid": self._uid(c.usuario), "uniqueId": c.usuario, "nickname": c.usuario}}
                              for r, c in trozo]}
+
+    def _uid(self, usuario: str) -> str:
+        """Como la real: el uid de Studio es el mismo número interno que trae su perfil."""
+        p = self.personas.get(usuario.casefold())
+        return p.user_id if p else f"id-{usuario}"
 
     def _studio(self) -> str:
         """Como la real (25 nov): buscador, lista virtual, «Responder» abre un textarea y el botón de enviar

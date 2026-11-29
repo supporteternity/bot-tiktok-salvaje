@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 
 from bot.pantallas import ChatEnLista, ChatLeido, ErrorPantalla, MensajeChat
 from bot.pantallas.comun import Contexto, normalizar
@@ -64,10 +65,11 @@ def _abrir_solicitudes(ctx: Contexto, espera_ms: int = 0) -> bool:
     ctx.pagina.wait_for_timeout(ctx.rng.uniform(800, 1500))
     # Auditoría 28 nov: esperar a que CAMBIE la lista (las conversaciones normales ya estaban a la vista: esperar a
     # «alguna conversación» volvía al instante y, con TikTok lento, se leía la lista vieja).
-    fin = ctx.elemento_ms
-    while fin > 0 and _ids_visibles(ctx) == antes:
+    # Con el reloj de verdad y su propio margen (como la carga de la lista): contando vueltas, con el equipo
+    # cargado la espera real se quedaba corta.
+    fin = time.monotonic() + ESPERA_LISTA_MS / 1000
+    while _ids_visibles(ctx) == antes and time.monotonic() < fin:
         ctx.pagina.wait_for_timeout(250)
-        fin -= 250
     return True
 
 
