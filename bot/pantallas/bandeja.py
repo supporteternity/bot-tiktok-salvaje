@@ -16,7 +16,7 @@ import re
 
 from bot.pantallas import ChatEnLista, ChatLeido, MensajeChat
 from bot.pantallas.comun import Contexto, normalizar
-from bot.selectores import TEXTOS_SEGUIDOR_NUEVO, URL_MENSAJES, sel
+from bot.selectores import RE_BOTON_ACEPTAR, TEXTOS_SEGUIDOR_NUEVO, URL_MENSAJES, sel
 
 log = logging.getLogger("bot.pantallas.bandeja")
 
@@ -87,6 +87,25 @@ def _mensajes(ctx: Contexto) -> tuple[MensajeChat, ...]:
     return tuple(salida)
 
 
+def aceptar_solicitud(ctx: Contexto) -> bool:
+    """Pulsa «Aceptar» en el recuadro de la solicitud abierta y comprueba que se aceptó (el recuadro se va y sale el
+    cuadro de texto). D66: antes se pulsaba el recuadro entero (en el centro, sobre el texto) y se daba por aceptada
+    sin comprobarlo; TikTok real no la aceptaba. Si no está el botón «Aceptar» (texto exacto), no se pulsa nada."""
+    botones = ctx.loc(sel("chat_solicitud_botones")).filter(has_text=re.compile(RE_BOTON_ACEPTAR, re.I))
+    if botones.count() != 1:
+        raise ctx.error("No se encontró el botón «Aceptar» de la solicitud de mensajes")
+    botones.first.click()
+    ctx.revisar()
+    try:
+        ctx.loc(sel("chat_solicitud")).first.wait_for(state="hidden", timeout=ctx.elemento_ms)
+    except Exception:  # noqa: BLE001 — TimeoutError de Playwright
+        log.warning("Se pulsó «Aceptar» pero la solicitud sigue sin aceptar")
+        return False
+    ctx.aparece(ctx.loc(sel("chat_editor")), ctx.elemento_ms)
+    ctx.revisar()
+    return True
+
+
 def leer_chat(ctx: Contexto, chat: ChatEnLista, aceptar: bool) -> ChatLeido:
     _ir_a_mensajes(ctx)
     if chat.solicitud and not _abrir_solicitudes(ctx, ctx.elemento_ms):
@@ -108,12 +127,9 @@ def leer_chat(ctx: Contexto, chat: ChatEnLista, aceptar: bool) -> ChatLeido:
         usuario = m.group(1) if m else None
 
     aceptada = False
-    boton = ctx.loc(sel("chat_solicitud_aceptar"))
-    if aceptar and boton.count() and boton.first.is_visible():
-        boton.first.click()
-        ctx.revisar()
-        aceptada = True
-        ctx.aparece(ctx.loc(sel("chat_editor")), ctx.elemento_ms)
+    recuadro = ctx.loc(sel("chat_solicitud"))
+    if aceptar and recuadro.count() and recuadro.first.is_visible():
+        aceptada = aceptar_solicitud(ctx)
     mensajes = _mensajes(ctx)
     ctx.revisar()
     return ChatLeido(usuario=usuario, mensajes=mensajes, aceptada=aceptada)

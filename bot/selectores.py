@@ -35,6 +35,10 @@ class Selector:
         return self.css.format(**valores)
 
 
+# D66: texto EXACTO del botón de aceptar una solicitud (nunca «Bloquear» ni «Eliminar»).
+RE_BOTON_ACEPTAR = r"^\s*(aceptar|accept)\s*$"
+
+
 def e2e(valor: str) -> str:
     return f'[data-e2e="{valor}"]'
 
@@ -124,8 +128,12 @@ _LISTA: tuple[Selector, ...] = (
     Selector("chat_conversacion", e2e("dm-new-conversation-item"), "P4", CONFIRMADO),
     Selector("chat_conversacion_abierta", '[data-e2e="dm-new-conversation-item"][aria-selected="true"]', "P4", CONFIRMADO,
              "Conversación abierta en la lista; su data-conv-id es «0:1:<id de la persona>:<id propio>» (27 nov)"),
-    Selector("chat_solicitud_aceptar", e2e("dm-new-stranger-accept"), "P4", CONFIRMADO,
-             "Lo ve quien RECIBE una solicitud (C), no el bot"),
+    # D66 (TikTok real, 28 nov): `dm-new-stranger-accept` es el RECUADRO entero de la solicitud («{username} quiere
+    # enviarte un mensaje» + Bloquear · Eliminar · Aceptar), no el botón. Pulsar el recuadro no acepta nada.
+    Selector("chat_solicitud", e2e("dm-new-stranger-accept"), "P4", CONFIRMADO,
+             "Recuadro de una solicitud de mensajes sin aceptar"),
+    Selector("chat_solicitud_botones", '[data-e2e="dm-new-stranger-accept"] [role="button"]', "P4", CONFIRMADO,
+             "Bloquear (con data-e2e), Eliminar y Aceptar (sin data-e2e): el de aceptar se elige por su texto exacto"),
     # P7 · bandeja de mensajes (§17 D37). Lista y nombres CONFIRMADOS en chat_*.html; solicitudes POR CALIBRAR.
     Selector("bandeja_lista", e2e("dm-new-conversation-list"), "P7", CONFIRMADO),
     Selector("bandeja_chat_nombre", e2e("dm-new-conversation-nickname"), "P7", CONFIRMADO,

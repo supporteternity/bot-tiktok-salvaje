@@ -130,17 +130,19 @@ def _con_enlace(propios) -> bool:
     return any(_ENLACE.search(t) for t in textos)
 
 
-def abrir(ctx: Contexto, usuario: str, solo_mirar: bool = False, user_id: str | None = None) -> bool:
+def abrir(ctx: Contexto, usuario: str, solo_mirar: bool = False, user_id: str | None = None,
+          aceptar: bool = False) -> bool:
     """Abre el chat con la persona: con el enlace directo si se sabe su número interno (`user_id`) y su perfil no
     está ya abierto; si no (o si no se puede confirmar que es su chat), pulsando «Mensaje» en su perfil.
     True = se puede escribir (hay editor); False = mensajes cerrados. ErrorPantalla si no carga.
     `solo_mirar`: para comprobar un envío (no se escribe nada), con la cabecera vacía basta con que la página
-    traiga el perfil de esa persona aunque el chat ya tenga mensajes (los nuestros, recién enviados)."""
+    traiga el perfil de esa persona aunque el chat ya tenga mensajes (los nuestros, recién enviados).
+    `aceptar` (D66): si el chat es una solicitud de mensajes sin aceptar (la persona escribió primero), se acepta."""
     usuario = usuario.strip().lstrip("@")
     if _atajo_usable(ctx, user_id) and not pantalla_perfil.en_perfil(ctx, usuario):
         if _abrir_directo(ctx, usuario, user_id):
             ctx.atajo.acierto()
-            return _editor_o_cerrado(ctx, usuario)
+            return _editor_o_cerrado(ctx, usuario, aceptar)
 
     if not pantalla_perfil.en_perfil(ctx, usuario):
         ctx.ir(url_perfil(usuario))
@@ -164,7 +166,7 @@ def abrir(ctx: Contexto, usuario: str, solo_mirar: bool = False, user_id: str | 
         if not cabecera.count() and not _chat_nuevo_con(ctx, usuario, solo_mirar):
             ctx.revisar()
             raise ctx.error(f"No se pudo confirmar que el chat abierto es el de @{usuario}")
-    return _editor_o_cerrado(ctx, usuario)
+    return _editor_o_cerrado(ctx, usuario, aceptar)
 
 
 def _atajo_usable(ctx: Contexto, user_id: str | None) -> bool:
@@ -200,11 +202,22 @@ def _abrir_directo(ctx: Contexto, usuario: str, user_id: str) -> bool:
     return False
 
 
-def _editor_o_cerrado(ctx: Contexto, usuario: str) -> bool:
-    editor, cerrado = ctx.loc(sel("chat_editor")), ctx.loc(sel("chat_cerrado"))
-    if not ctx.aparece(editor.or_(cerrado)):
+def _editor_o_cerrado(ctx: Contexto, usuario: str, aceptar: bool = False) -> bool:
+    editor, cerrado, solicitud = ctx.loc(sel("chat_editor")), ctx.loc(sel("chat_cerrado")), ctx.loc(sel("chat_solicitud"))
+    if not ctx.aparece(editor.or_(cerrado).or_(solicitud)):
         ctx.revisar()
         raise ctx.error(f"El chat con @{usuario} no muestra ni el cuadro de texto ni el aviso de cerrado")
+    if not editor.count() and solicitud.count() and solicitud.first.is_visible():
+        # D66 (TikTok real, 28 nov): la persona escribió primero y su solicitud sigue sin aceptar: no hay cuadro de
+        # texto hasta aceptarla. Se acepta solo cuando se va a escribir de verdad (nunca en modo de prueba).
+        if not aceptar:
+            ctx.revisar()
+            raise ctx.error(f"El chat con @{usuario} es una solicitud de mensajes sin aceptar")
+        from bot.pantallas.bandeja import aceptar_solicitud
+
+        if not aceptar_solicitud(ctx):
+            raise ctx.error(f"No se pudo aceptar la solicitud de mensajes de @{usuario}")
+        log.info("Solicitud de mensajes de @%s aceptada para poder contestarle", usuario)
     ctx.revisar()
     return editor.count() > 0 and editor.first.is_visible()
 
@@ -258,7 +271,7 @@ def enviar(ctx: Contexto, usuario: str, texto: str, simulado: bool, solo_si_nuev
 
 def _enviar(ctx: Contexto, usuario: str, texto: str, simulado: bool, solo_si_nuevo: bool = False,
             user_id: str | None = None) -> ResultadoEnvio:
-    if not abrir(ctx, usuario, user_id=user_id):
+    if not abrir(ctx, usuario, user_id=user_id, aceptar=not simulado):
         return "cerrado"
 
     propios = _propios(ctx)

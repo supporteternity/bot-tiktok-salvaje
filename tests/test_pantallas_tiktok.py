@@ -543,7 +543,23 @@ def test_lee_y_abre_una_solicitud_aunque_la_lista_tarde_en_cargar(tt, falso, len
     leido = tt.leer_chat(solicitud[0], aceptar=True)
     assert leido.usuario == "ana" and leido.aceptada is True
     assert [m.texto for m in leido.mensajes] == ["Hola, quiero info"]
-    assert falso.aceptadas == ["ana"]
+    assert falso.aceptadas == ["ana"] and falso.pulsados_mal == []
+
+
+def test_contestar_a_una_solicitud_sin_aceptar_la_acepta_y_escribe(tt, falso):
+    """Caso real del 28 nov: el chat seguía como solicitud (sin cuadro de texto) y el envío fallaba con «no muestra
+    ni el cuadro de texto ni el aviso de cerrado». Ahora se acepta (botón «Aceptar», nunca Bloquear/Eliminar)."""
+    falso.solicitudes = {"ana": "Hola, quiero info"}
+    assert tt.enviar_dm("ana", "Hola Ana, aquí tienes la info", simulado=False) == "enviado"
+    assert falso.aceptadas == ["ana"] and falso.pulsados_mal == []
+    assert falso.personas["ana"].guardados == ["Hola Ana, aquí tienes la info"]
+
+
+def test_en_modo_de_prueba_una_solicitud_sin_aceptar_no_se_acepta(tt, falso):
+    falso.solicitudes = {"ana": "Hola, quiero info"}
+    with pytest.raises(ErrorPantalla) as e:
+        tt.enviar_dm("ana", "Hola Ana", simulado=True)
+    assert "solicitud" in e.value.detalle and falso.aceptadas == [] and falso.pulsados_mal == []
 
 
 def test_bandeja_sin_solicitudes_no_espera_de_mas(tt, falso):

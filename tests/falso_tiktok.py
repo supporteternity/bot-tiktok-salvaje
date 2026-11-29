@@ -64,6 +64,7 @@ class FalsoTikTok:
     solicitudes: dict[str, str] = field(default_factory=dict)
     bandeja_lenta_ms: int = 0  # como la real: la lista sale primero vacía (barras grises) y se rellena después
     aceptadas: list[str] = field(default_factory=list)
+    pulsados_mal: list[str] = field(default_factory=list)  # «Bloquear» / «Eliminar» de una solicitud (nunca debe pasar)
     enviados: list[dict] = field(default_factory=list)
     publicados: list[dict] = field(default_factory=list)
     visitas: list[str] = field(default_factory=list)
@@ -93,6 +94,9 @@ class FalsoTikTok:
                 return
             if p is not None and p.mensajes != "se_pierde":
                 p.guardados.append(datos.get("texto", ""))
+            ruta.fulfill(json={"status_code": 0})
+        elif camino == "/api/im/mal":
+            self.pulsados_mal.append(ruta.request.post_data or "")
             ruta.fulfill(json={"status_code": 0})
         elif camino == "/api/im/aceptar":
             self.aceptadas.append(ruta.request.post_data or "")
@@ -178,8 +182,13 @@ class FalsoTikTok:
             lento = (f"<script>setTimeout(() => {{ document.querySelector('[role=log]').innerHTML = {json.dumps(previos)}; }}, "
                      f"{p.carga_lenta_ms});</script>")
             previos = ""
+        recuadro = self._recuadro_o_editor(p)
         if p.mensajes == "cerrados":
             abajo = '<div data-e2e="dm-new-chat-bottom"><p>No puedes enviar mensajes a esta cuenta</p></div>'
+        elif recuadro:
+            abajo = ('<div id="abajo"></div>' + recuadro +
+                     f"<script>document.querySelector('#abajo').outerHTML = RECUADRO; activarRecuadro({json.dumps(p.usuario)},"
+                     " () => location.reload());</script>")
         else:
             abajo = ('<div data-e2e="dm-new-chat-bottom"><div data-e2e="message-input-area"><div data-e2e="dm-new-input-editor">'
                      '<div contenteditable="true" role="textbox" aria-label="Enviar un mensaje…"></div></div></div></div>')
@@ -216,6 +225,12 @@ if (editor) editor.addEventListener('keydown', async (e) => {
         detalle = {"statusCode": 0, "userInfo": {"user": {"id": uid, "uniqueId": quien}}}
         return self._pagina(cuerpo, detalle if desde_perfil else None)
 
+    def _recuadro_o_editor(self, p: "Persona") -> str | None:
+        """Solicitud sin aceptar (la persona escribió primero): recuadro en lugar del cuadro de texto."""
+        if p.usuario in self.solicitudes and p.usuario not in self.aceptadas:
+            return f"<script>{RECUADRO_JS}</script>"
+        return None
+
     def _bandeja(self) -> str:
         """/messages sin chat abierto. Como la real (28 nov): la lista llega vacía y se rellena pasados
         `bandeja_lenta_ms`; «Solicitudes de mensajes» va arriba y, al pulsarla, enseña las solicitudes; al pulsar
@@ -226,7 +241,7 @@ if (editor) editor.addEventListener('keydown', async (e) => {
         normales = [item(p, False) for p in self.personas.values() if p.usuario not in self.solicitudes]
         sols = [item(self.personas[u], True) for u in self.solicitudes]
         script = """
-<script>
+<script>%(recuadro)s
 const normales = %(normales)s, sols = %(sols)s, cuenta = %(cuenta)s;
 const lista = document.querySelector('[data-e2e="dm-new-conversation-list"]');
 const caja = document.querySelector('[data-e2e="dm-new-chatbox"]');
@@ -241,15 +256,13 @@ function pintar(items, cabecera) {
 function abrir(x) {
   const msg = x.texto ? `<div data-e2e="dm-new-chat-item"><a href="/@${x.usuario}"></a>
     <div data-e2e="dm-new-message-text"><p>${x.texto}</p></div></div>` : '';
-  const aceptar = x.sol ? '<button data-e2e="dm-new-stranger-accept">Aceptar</button>' : '';
   caja.innerHTML = `<p data-e2e="chat-uniqueid">@${x.usuario}</p>
-    <div data-e2e="dm-new-message-list" role="log">${msg}</div>${aceptar}`;
-  const b = caja.querySelector('[data-e2e="dm-new-stranger-accept"]');
-  if (b) b.addEventListener('click', () => { fetch('/api/im/aceptar', {method: 'POST', body: x.usuario}); b.remove(); });
+    <div data-e2e="dm-new-message-list" role="log">${msg}</div>${x.sol ? RECUADRO : ''}`;
+  activarRecuadro(x.usuario);
 }
 setTimeout(() => pintar(normales, sols.length ? '<div id="sol">Solicitudes de mensajes</div>' : ''), %(lenta)d);
 </script>""" % {"normales": json.dumps(normales), "sols": json.dumps(sols), "cuenta": json.dumps(self.cuenta),
-       "lenta": self.bandeja_lenta_ms}
+       "lenta": self.bandeja_lenta_ms, "recuadro": RECUADRO_JS}
         gris = '<div style="height:20px;margin:8px;background:#eee"></div>' * 5  # barras grises mientras carga
         return self._pagina(f'<div data-e2e="dm-new-conversation-list">{gris}</div>'
                             '<div data-e2e="dm-new-chatbox"></div>' + script)
@@ -368,3 +381,26 @@ document.querySelector('[data-e2e=comment-post]').onclick = async () => {
                   '<div data-e2e="comment-input"><div contenteditable="true"></div></div>'
                   f'<button data-e2e="comment-post">Publicar</button>{script}')
         return self._pagina(cuerpo, video={"itemInfo": {"itemStruct": {"id": reel_id, "createTime": self.publicado}}})
+
+
+# Recuadro de una solicitud de mensajes, como el de TikTok real (28 nov): data-e2e en el RECUADRO, «Bloquear» con
+# data-e2e propio y «Eliminar» / «Aceptar» sin él. Pulsar el recuadro (el texto) no hace nada.
+RECUADRO_JS = r"""
+var RECUADRO = `<div data-e2e="dm-new-stranger-accept" style="padding:20px">
+  <div><p>{username} quiere enviarte un mensaje</p><p>Aceptar esta solicitud te permitirá responder.</p></div>
+  <div><div role="button" tabindex="0" data-e2e="dm-new-stranger-block">Bloquear</div>
+  <div role="button" tabindex="0" id="sol-eliminar">Eliminar</div>
+  <div role="button" tabindex="0" id="sol-aceptar">Aceptar</div></div></div>`;
+function activarRecuadro(usuario, despues) {
+  const r = document.querySelector('[data-e2e="dm-new-stranger-accept"]');
+  if (!r) return;
+  const mal = (que) => fetch('/api/im/mal', {method: 'POST', body: que});
+  r.querySelector('[data-e2e="dm-new-stranger-block"]').addEventListener('click', () => mal('bloquear'));
+  r.querySelector('#sol-eliminar').addEventListener('click', () => mal('eliminar'));
+  r.querySelector('#sol-aceptar').addEventListener('click', async () => {
+    await fetch('/api/im/aceptar', {method: 'POST', body: usuario});
+    r.outerHTML = `<div data-e2e="dm-new-input-editor"><div contenteditable="true" role="textbox"></div></div>`;
+    if (despues) despues();
+  });
+}
+"""
