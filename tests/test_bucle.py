@@ -206,6 +206,32 @@ def test_comentario_fijado_antes_que_los_comentarios_del_reel_solo_en_solo_cerra
     assert len(b.pantallas.fijados) == 1 and len(b.pantallas.envios) == 1
 
 
+def test_corte_tras_publicar_el_fijado_no_lo_publica_otra_vez(b, conn):
+    """Auditoría 29 nov #1 (comentario fijado): el bot muere entre publicar el fijado y guardarlo. Antes el reel
+    seguía «pendiente» y al arrancar se publicaba otro fijado. Ahora queda «publicando» antes de publicar y, al
+    arrancar, pasa a «error» (revisar a mano) sin publicar otra vez."""
+    class Matado(BaseException):
+        pass
+
+    config.guardar(conn, "fijado_auto", True)
+    meter_comentario(conn, "c1", "ana", reel="r1")
+    original = b.pantallas.publicar_fijado
+
+    def publicar_y_morir(reel_id, texto, simulado):
+        original(reel_id, texto, simulado)
+        raise Matado()
+
+    b.pantallas.publicar_fijado = publicar_y_morir
+    with pytest.raises(Matado):
+        b.vuelta(T0)
+    b.pantallas.publicar_fijado = original
+    nuevo = bucle.Bucle(conn, b.pantallas, b.detector, random.Random(3))
+    nuevo.alertas_enviadas = []
+    correr(nuevo, T0 + timedelta(seconds=1), 0.3)
+    assert len(b.pantallas.fijados) == 1
+    assert conn.execute("SELECT fijado_estado FROM reels WHERE id='r1'").fetchone()[0] == "error"
+
+
 def test_en_modo_todos_no_se_fija(b, conn):
     config.guardar(conn, "modo_publica", "todos")
     meter_comentario(conn, "c1", "ana", reel="r1")

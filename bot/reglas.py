@@ -26,7 +26,8 @@ ATENDER = "atender"
 ESPERAR = "esperar"
 
 # Estados en los que un comentario de la persona está "a medias".
-EN_CURSO = ("dm_enviando", "dm_enviado", "dm_cerrado", "resp_pendiente", "alt_pendiente", "rec_pendiente", "error")
+EN_CURSO = ("dm_enviando", "dm_enviado", "dm_cerrado", "resp_pendiente", "resp_enviando", "alt_pendiente",
+            "rec_pendiente", "error")
 # Resultados que dejan a la persona con la info (etapa B).
 CON_INFO = ("dm_enviado", "dudoso", "ya_hablado", "bienvenida")
 

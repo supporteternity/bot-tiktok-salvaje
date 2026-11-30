@@ -36,6 +36,8 @@ NO_ENTREGADO = "dm_no_entregado"
 # Mensaje privado pedido a mano desde el Registro («Enviar mensaje privado ahora»): el texto «dm» de siempre.
 A_MANO = "dm_manual"
 PUBLICA_A_MANO = "publica_manual"  # botón «Comentar en público ahora» del Registro (27 nov)
+# Respuesta pública a punto de publicarse o publicada sin guardar aún (auditoría 29 nov #1). Solo dura un paso.
+PUBLICANDO = "resp_enviando"
 
 
 def id_tiktok(user_id: str | None) -> str | None:
@@ -109,6 +111,7 @@ class Ejecutor:
         self._inicio = reloj.monotonic()
         cfg = config.leer_todo(self.conn)
         self._reparar_a_medias(cfg, ahora)
+        self._respuestas_cortadas(ahora)
 
         # 1. recuperación tras un corte en dm_enviando
         fila = self.conn.execute("SELECT id FROM comentarios WHERE estado = 'dm_enviando' ORDER BY comentado_en LIMIT 1").fetchone()
@@ -429,12 +432,18 @@ class Ejecutor:
         texto_id = None
         try:
             texto_id, texto = textos.preparar(self.conn, tipo, c["nombre"], c["reel_id"], self.rng)
+            # Auditoría 29 nov #1: ANTES de pulsar publicar, como el privado (§6). Si el bot muere después de
+            # publicar y antes del guardado final, al arrancar pasa a «dudoso» y no se publica otra vez.
+            self._estado(cid, PUBLICANDO, ahora)
             resultado = self.pantallas.responder(c["reel_id"], cid, texto, simulado=cfg["modo_prueba"])
         except AvisoTikTok as aviso:
             if getattr(aviso, "tras_enviar", False):
                 self._respuesta_dudosa(c, tipo, texto_id, ahora, aviso.detalle or aviso.clase)
+            else:
+                self._sin_publicar(c)
             return self._por_aviso(cid, aviso, ahora)
         except (textos.SinTextos, textos.SinLanding) as e:
+            self._sin_publicar(c)
             return Paso(False, problema=str(e), comentario_id=cid)
         except textos.NumeroEnPublico as e:  # D44: nunca se publica; el comentario se cierra sin respuesta
             self._estado(cid, "error_final", ahora, ultimo_error=str(e))
@@ -445,6 +454,7 @@ class Ejecutor:
                 self._respuesta_dudosa(c, tipo, texto_id, ahora, detalle)
                 freno = self.freno.error_tecnico(f"{cid}: {detalle}", getattr(e, "captura", None), ahora)
                 return Paso(True, freno=freno, comentario_id=cid)
+            self._sin_publicar(c)
             return self._por_error(cid, e, ahora)
 
         self.freno.accion_ok()
@@ -471,6 +481,23 @@ class Ejecutor:
         textos.marcar_usado(self.conn, texto_id)
         self.ritmo.hecho(accion, ahora)
         return Paso(True, comentario_id=cid)
+
+    def _sin_publicar(self, c: sqlite3.Row) -> None:
+        """El fallo llegó ANTES de pulsar publicar: la respuesta vuelve a su «pendiente» (se reintenta si toca)."""
+        with db.junto(self.conn):
+            self.conn.execute("UPDATE comentarios SET estado = ? WHERE id = ? AND estado = ?",
+                              (c["estado"], c["id"], PUBLICANDO))
+
+    def _respuestas_cortadas(self, ahora: datetime) -> None:
+        """Auditoría 29 nov #1: el bot se cortó con una respuesta pública en «publicando» (pulsó publicar o estaba a
+        punto). No se sabe si salió: queda «dudoso» para revisar y nunca se vuelve a publicar a ciegas."""
+        with db.junto(self.conn):
+            n = self.conn.execute(
+                "UPDATE comentarios SET estado = 'dudoso', actualizado_en = ?, ultimo_error = "
+                "'corte al publicar la respuesta pública: no se pudo comprobar si salió' WHERE estado = ?",
+                (iso(ahora), PUBLICANDO)).rowcount
+        if n:
+            log.warning("%s respuesta(s) pública(s) cortada(s) al publicar: quedan para revisar, sin publicar otra vez", n)
 
     def _respuesta_dudosa(self, c: sqlite3.Row, tipo: str, texto_id: int | None, ahora: datetime, detalle: str) -> None:
         """Falló DESPUÉS de pulsar publicar: pudo salir. Nunca se vuelve a publicar a ciegas (auditoría 26 nov):

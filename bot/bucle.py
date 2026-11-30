@@ -301,6 +301,9 @@ class Bucle:
 
     def _fijar_si_toca(self, cfg: dict, ahora: datetime) -> bool:
         """Publica y fija el comentario fijado en un reel activo con comentarios en cola que aún no lo tenga."""
+        with self.conn:
+            # Auditoría 29 nov #1: un corte con el fijado «publicando» (pudo salir): no se publica otra vez a ciegas.
+            self.conn.execute("UPDATE reels SET fijado_estado = 'error' WHERE fijado_estado = 'publicando'")
         desde = iso(ahora - timedelta(days=cfg["reels_activos_dias"]))
         reel = self.conn.execute(
             "SELECT r.id FROM reels r WHERE r.activo = 1 AND r.fijado_estado = 'pendiente' "
@@ -315,12 +318,15 @@ class Bucle:
         except (textos.SinTextos, textos.SinLanding) as e:
             log.warning("Sin comentario fijado para %s: %s", reel["id"], e)
             return False
+        with self.conn:  # ANTES de pulsar publicar (§6), como las respuestas públicas
+            self.conn.execute("UPDATE reels SET fijado_estado = 'publicando' WHERE id = ?", (reel["id"],))
         try:
             resultado = self.pantallas.publicar_fijado(reel["id"], texto, simulado=cfg["modo_prueba"])
         except AvisoTikTok as aviso:
-            if getattr(aviso, "tras_enviar", False):  # pudo quedar publicado: no se vuelve a publicar
-                with self.conn:
-                    self.conn.execute("UPDATE reels SET fijado_estado = 'error' WHERE id = ?", (reel["id"],))
+            # Tras pulsar, pudo quedar publicado: no se vuelve a publicar. Antes de pulsar, se reintenta.
+            with self.conn:
+                self.conn.execute("UPDATE reels SET fijado_estado = ? WHERE id = ?",
+                                  ("error" if getattr(aviso, "tras_enviar", False) else "pendiente", reel["id"]))
             raise
         except Exception as e:  # noqa: BLE001
             resultado = "error"

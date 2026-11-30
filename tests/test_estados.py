@@ -413,6 +413,49 @@ def test_respuesta_publica_que_falla_tras_publicar_no_se_repite(conn, fallo):
     assert len(p.respuestas) == 1
 
 
+class Matado(BaseException):
+    """El proceso muere (apagón, kill, reinicio del servicio): ningún `except Exception` lo atrapa."""
+
+
+@pytest.mark.parametrize("pendiente", ["resp_pendiente", "alt_pendiente", "rec_pendiente"])
+def test_corte_tras_pulsar_publicar_no_publica_otra_vez_al_arrancar(entorno, pendiente):
+    """Auditoría 29 nov #1: el bot muere entre pulsar «Publicar» y guardar el estado. Antes el comentario seguía
+    «pendiente» y al arrancar se publicaba otra vez la misma respuesta. Ahora queda «enviando» antes de publicar
+    y, al arrancar, pasa a «dudoso» sin volver a publicar (como el privado)."""
+    conn, p, r, ej = entorno
+    with conn:
+        conn.execute("INSERT INTO textos (tipo, contenido) VALUES ('recordatorio', 'Ya te escribí')")
+    meter_comentario(conn, "c1", "ana", estado=pendiente)
+    with conn:
+        conn.execute("UPDATE contactos SET contactado = 1, resultado = 'dm_enviado', etapa = 'B' WHERE usuario = 'ana'")
+    original = p.responder
+
+    def publicar_y_morir(reel_id, comentario_id, texto, simulado):
+        original(reel_id, comentario_id, texto, simulado)  # TikTok ya la publicó
+        raise Matado()
+
+    p.responder = publicar_y_morir
+    with pytest.raises(Matado):
+        ej.paso(AHORA)
+    assert estado(conn, "c1") == "resp_enviando"
+    p.responder = original
+    nuevo = ejecutor.Ejecutor(conn, p, r, Freno(conn), random.Random(0))  # el bot arranca otra vez
+    hasta_parar(nuevo, AHORA + timedelta(minutes=5))
+    hasta_parar(nuevo, AHORA + timedelta(days=3))
+    assert [cid for cid, *_ in p.respuestas] == ["c1"]
+    assert estado(conn, "c1") == "dudoso"
+
+
+def test_fallo_antes_de_publicar_la_respuesta_la_deja_pendiente_para_reintentar(entorno):
+    """El estado «enviando» no debe tragarse un fallo que llega ANTES de pulsar publicar: se reintenta."""
+    conn, p, r, ej = entorno
+    meter_comentario(conn, "c1", "ana", estado="resp_pendiente")
+    p.fallo_en, p.fallo = "respuesta", ErrorPantalla("no se encontró el cuadro de respuesta")
+    ej.paso(AHORA)
+    assert estado(conn, "c1") == "resp_pendiente"
+    assert conn.execute("SELECT intentos FROM comentarios WHERE id='c1'").fetchone()[0] == 1
+
+
 # ---------------------------------------------------------------- corte en dm_enviando (sin duplicar)
 
 
@@ -618,7 +661,12 @@ def test_respuesta_publica_cierre_al_guardar_no_deja_la_accion_sin_su_estado(ent
     _cerrar_al_guardar(monkeypatch, ej, {"completado"})
     with pytest.raises(CierreDelBot):
         ej.paso(AHORA)
-    assert acciones(conn) == [] and estado(conn, "c1") == "resp_pendiente"
+    # Auditoría 29 nov #1: ya se pulsó publicar, así que no vuelve a «pendiente» (se publicaría dos veces):
+    # queda «publicando» y, al arrancar, «dudoso» sin publicar otra vez.
+    assert acciones(conn) == [] and estado(conn, "c1") == "resp_enviando"
+    monkeypatch.undo()
+    hasta_parar(ejecutor.Ejecutor(conn, p, r, Freno(conn), random.Random(0)), AHORA + timedelta(days=3))
+    assert estado(conn, "c1") == "dudoso" and len(p.respuestas) == 1
 
 
 def test_guardar_junto_dentro_de_otro_no_guarda_a_mitad(conn):
