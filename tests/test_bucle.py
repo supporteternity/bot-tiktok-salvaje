@@ -1,5 +1,6 @@
 """Bucle principal (E3) con pantallas y detector simulados y reloj falso."""
 
+import sys
 import time as reloj_sistema
 import json
 import logging
@@ -402,3 +403,37 @@ def test_cada_accion_apunta_cuanto_tardo(b, conn, monkeypatch):
     tipos = {f["tipo"] for f in filas}
     assert {"lectura", "dm", "respuesta"} <= tipos
     assert all(f["duracion_ms"] and f["duracion_ms"] > 0 for f in filas), [dict(f) for f in filas]
+
+
+def test_sin_terminal_el_log_no_se_copia_a_la_salida_que_no_rota(tmp_path, monkeypatch):
+    """Auditoría 29 nov #10: como servicio, la salida del bot va a logs/bot.salida.log (launchd en Mac, pythonw en
+    Windows), que no rota nunca. Cada línea de bot.log se copiaba ahí y crecía sin tope, con los @usuarios que la
+    rotación quería limitar. Sin terminal, el log solo va a bot.log (que sí rota)."""
+    import io
+
+    salida = io.StringIO()  # no es una terminal, como el archivo que abre launchd
+    monkeypatch.setattr(sys, "stdout", salida)
+    log = registro.configurar(tmp_path / "logs")
+    try:
+        log.info("comentario de @ana")
+        assert salida.getvalue() == ""
+        assert "@ana" in (tmp_path / "logs" / "bot.log").read_text(encoding="utf-8")
+    finally:
+        registro.limpiar()
+
+
+def test_con_terminal_el_log_tambien_se_ve_en_pantalla(tmp_path, monkeypatch):
+    import io
+
+    class Terminal(io.StringIO):
+        def isatty(self):
+            return True
+
+    salida = Terminal()
+    monkeypatch.setattr(sys, "stdout", salida)
+    log = registro.configurar(tmp_path / "logs")
+    try:
+        log.info("hola")
+        assert "hola" in salida.getvalue()
+    finally:
+        registro.limpiar()

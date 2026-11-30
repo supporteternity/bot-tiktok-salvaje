@@ -28,7 +28,11 @@ class FormatoJSON(logging.Formatter):
         return json.dumps(datos, ensure_ascii=False, default=str)
 
 
-def configurar(carpeta: Path, consola: bool = True) -> logging.Logger:
+def configurar(carpeta: Path, consola: bool | None = None) -> logging.Logger:
+    """`consola=None`: también en pantalla solo si hay una terminal. Auditoría 29 nov #10: como servicio la salida va
+    a logs/bot.salida.log (launchd, pythonw), que no rota; copiar ahí cada línea lo hacía crecer sin tope."""
+    if consola is None:
+        consola = sys.stdout is not None and sys.stdout.isatty()
     carpeta.mkdir(parents=True, exist_ok=True)
     log = logging.getLogger("bot")
     limpiar()
