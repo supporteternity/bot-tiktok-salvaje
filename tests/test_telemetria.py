@@ -285,3 +285,14 @@ def test_eventos_rechazados_por_el_servidor_se_apuntan_sin_parar_el_envio(conn, 
     telemetria.enviar_si_toca(conn, AHORA + timedelta(minutes=1))
     assert [x["detalle"] for x in conectada.eventos() if x["origen"] == "bot"] == ["uno", "dos"]
     assert telemetria.estado(conn)["ultimo_rechazo"] == f"{iso(AHORA)} 2"
+
+
+def test_el_readme_explica_el_aviso_a_soporte_en_administracion():
+    """El cliente lo lee en el README: dentro de «Administración», qué se envía, qué no y que se puede apagar."""
+    from pathlib import Path
+
+    texto = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
+    seccion = texto.split("### Administración", 1)[1].split("\n## ", 1)[0]
+    assert "Aviso a soporte por internet" in seccion
+    for palabra in ("código de alta", "clave de soporte", "teléfonos", "contraseñas", "apagar"):
+        assert palabra in seccion

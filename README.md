@@ -183,6 +183,15 @@ Las contraseñas, las claves y el enlace del webhook nunca quedan escritos en el
 
 Las capturas de pantalla de los errores (se guardan 30 días y la última va en algunos correos) salen **borrosas** cuando son de un chat o de la bandeja de mensajes, para que no lleven teléfonos ni conversaciones.
 
+#### Aviso a soporte por internet
+
+Para que soporte vea a tiempo si algo falla, la instalación puede mandar un aviso técnico a nuestro servidor de soporte, aunque el bot esté parado (mientras el panel siga abierto).
+
+- **Qué se envía:** lo que hace el bot (avisos de TikTok, errores, pausas), el registro de Administración, una señal de vida cada 5 minutos (estado, cola, versión, sistema y espacio en disco) y el resumen de cada mañana.
+- **Qué no se envía nunca:** mensajes privados, comentarios, teléfonos, contraseñas, cookies ni capturas. Los @usuario de quienes comentan van cambiados por un código, para poder contar sin saber quiénes son.
+- **Cómo se activa:** lo conecta soporte en **Administración › Salud**, con un código de alta de un solo uso y su clave de soporte. Hasta entonces no sale nada. Si un día no hay internet, no se pierde nada: se envía cuando vuelve.
+- **Cómo se apaga:** soporte lo puede apagar o desconectar desde el mismo sitio, también con su clave de soporte. Salud enseña siempre si está conectado y encendido.
+
 ## 5. Los emails del bot
 
 Todos llegan de **«Bot de TikTok»** y el asunto empieza con un color, para encontrarlos de un vistazo entre muchos correos:
