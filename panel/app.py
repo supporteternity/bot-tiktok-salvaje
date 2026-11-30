@@ -757,6 +757,7 @@ def crear_app() -> FastAPI:
             from bot import reglas
 
             repuestos = reglas.reponer_simulados(conn, ahora())
+            config.guardar(conn, "reponer_pendiente", True)  # el bot repone otra vez al empezar su paso (#9)
             with conn:
                 conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('modo_prueba', ?, ?)",
                              (f"modo de prueba quitado; {repuestos} comentarios vuelven a la cola", iso(ahora())))

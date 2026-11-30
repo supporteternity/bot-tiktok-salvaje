@@ -909,6 +909,34 @@ def test_bienvenida_rechazada_con_7195_pausa_los_privados_y_no_cuenta_como_atend
     assert estado(conn, "c9") == "completado_cerrado" and [cid for cid, *_ in p.respuestas] == ["c9"]
 
 
+def test_quitar_el_modo_de_prueba_a_mitad_de_un_paso_no_deja_a_nadie_atendido_sin_mensaje(entorno):
+    """Auditoría 29 nov #9: el bot leyó «modo de prueba» al empezar el paso; mientras escribía (simulado), el panel
+    quitó el modo de prueba y repuso los simulados (0 en ese momento). Después el bot apuntó «simulado» + atendida, y
+    la persona se quedaba sin su mensaje real para siempre. Ahora el bot repone al empezar el paso siguiente."""
+    from bot import db
+
+    conn, p, r, ej = entorno
+    config.guardar(conn, "modo_prueba", True)
+    meter_comentario(conn, "c1", "ana")
+    panel = db.conectar(hilos=True)
+    original = p.enviar_dm
+
+    def a_mitad(*a, **k):
+        p.enviar_dm = original
+        config.guardar(panel, "modo_prueba", False)  # alguien pulsa «Guardar» en Ajustes justo ahora…
+        config.guardar(panel, "reponer_pendiente", True)
+        assert reglas.reponer_simulados(panel, AHORA) == 0  # …y el panel repone (aún no hay nada que reponer)
+        return original(*a, **k)
+
+    p.enviar_dm = a_mitad
+    ej.paso(AHORA)
+    assert p.envios[0][2] is True  # salió en simulado
+    hasta_parar(ej, AHORA + timedelta(minutes=5))
+    assert [simulado for *_, simulado in p.envios] == [True, False]  # y después, el de verdad
+    assert config.leer(conn, "reponer_pendiente") is False
+    panel.close()
+
+
 # ---------------------------------------------------------------- «Enviar mensaje privado ahora» (Registro)
 
 

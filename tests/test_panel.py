@@ -497,6 +497,7 @@ def test_ajustes_al_quitar_el_modo_de_prueba_repone_la_cola(cliente, conn):
     r = cliente.post("/ajustes", data=datos)  # casilla sin marcar = modo real
     assert r.status_code == 200 and "Modo de prueba quitado" in r.text
     assert config.leer(conn, "modo_prueba") is False
+    assert config.leer(conn, "reponer_pendiente") is True  # auditoría 29 nov #9: el bot repone otra vez
 
 
 # ---------------------------------------------------------------- auditoría 26 nov, hallazgo 19

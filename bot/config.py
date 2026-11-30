@@ -64,6 +64,9 @@ DEFAULTS: dict[str, Any] = {
     "emails_alerta": [],
     "niveles_altos_aceptados": False,
     "modo_prueba": True,
+    # Auditoría 29 nov #9: el panel quitó el modo de prueba; el bot repone lo simulado al empezar su paso siguiente
+    # (recoge también lo que estaba haciendo en simulado en ese momento).
+    "reponer_pendiente": False,
     "orden_pausa": False,
     "apagado": False,  # «Apagar el bot» en el panel: no abre Chrome ni escribe; sigue así tras reiniciar
     # D28: el comentario fijado lo pone la persona a mano. Fijarlo abre la página del vídeo y TikTok saca un captcha.

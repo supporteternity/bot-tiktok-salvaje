@@ -110,6 +110,7 @@ class Ejecutor:
     def paso(self, ahora: datetime) -> Paso:
         self._inicio = reloj.monotonic()
         cfg = config.leer_todo(self.conn)
+        self._reponer_si_toca(cfg, ahora)
         self._reparar_a_medias(cfg, ahora)
         self._respuestas_cortadas(ahora)
 
@@ -382,6 +383,18 @@ class Ejecutor:
         self.ritmo.hecho("perfil", ahora)  # …pero se abrió su perfil y su chat: pausa antes del siguiente
         self.freno.accion_ok()
         return Paso(True, comentario_id=c["id"])
+
+    def _reponer_si_toca(self, cfg: dict, ahora: datetime) -> None:
+        """Auditoría 29 nov #9: el panel quitó el modo de prueba quizá mientras este bot escribía en simulado. Al
+        empezar el paso siguiente se repone otra vez: quien quedó «atendido» solo en prueba vuelve a la cola."""
+        if not cfg.get("reponer_pendiente") or cfg["modo_prueba"]:
+            return
+        n = reglas.reponer_simulados(self.conn, ahora)
+        config.guardar(self.conn, "reponer_pendiente", False)
+        if n:
+            with self.conn:
+                self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('modo_prueba', ?, ?)",
+                                  (f"{n} atendidos en prueba a mitad del cambio vuelven a la cola", iso(ahora)))
 
     def _reparar_a_medias(self, cfg: dict, ahora: datetime) -> None:
         """Comentarios que una versión anterior dejó a medias en «dm_enviado» o «dm_cerrado» (cierre del bot entre
