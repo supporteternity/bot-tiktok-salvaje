@@ -1265,3 +1265,41 @@ def test_envio_que_sale_bien_tras_reintentos_no_conserva_el_error_anterior(entor
                      (*(ejecutor.iso(AHORA),) * 3,))
     hasta_parar(ej)
     assert tuple(conn.execute("SELECT estado, ultimo_error FROM envios").fetchone()) == ("enviado", None)
+
+
+# ---------------------------------------------------------------- auditoría 29 nov #30: la escalera vuelve a 1 h
+
+
+def _en_pausa(conn):
+    with conn:
+        for i in range(reglas.NO_LLEGAN_SEGUIDOS):
+            conn.execute("INSERT INTO acciones (tipo, comentario_id, resultado, hecho_en) VALUES ('dm', ?, 'dudoso', ?)",
+                         (f"x{i}", iso(AHORA - timedelta(minutes=5))))
+    assert reglas.privados_en_pausa(conn, AHORA) is not None
+
+
+def _fines(conn):
+    return conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'pausa_privados_fin'").fetchone()[0]
+
+
+def test_un_privado_a_mano_que_llega_devuelve_la_escalera_a_cero(entorno):
+    """Antes solo contaban los privados de comentarios: un privado a mano o una bienvenida que llegaban no quitaban la
+    pausa ni dejaban el evento «los privados vuelven a llegar»."""
+    conn, p, r, ej = entorno
+    _en_pausa(conn)
+    _no_le_llego(conn, "ana")
+    _pedir_a_mano(conn, "ana")
+    ej.paso(AHORA)
+    assert [u for u, *_ in p.envios] == ["ana"]
+    assert reglas.ultima_pausa_privados(conn) is None and reglas.privados_en_pausa(conn, AHORA) is None
+    assert _fines(conn) == 1
+
+
+def test_privado_confirmado_al_recuperar_tras_un_corte_deja_el_evento_de_fin_de_pausa(entorno):
+    conn, p, r, ej = entorno
+    _en_pausa(conn)
+    meter_comentario(conn, "c1", "ana", estado="dm_enviando")
+    p.ya_enviado = True
+    ej.paso(AHORA + timedelta(hours=2))
+    assert estado(conn, "c1") == "completado" and reglas.ultima_pausa_privados(conn) is None
+    assert _fines(conn) == 1

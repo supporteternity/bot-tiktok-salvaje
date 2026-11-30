@@ -273,17 +273,22 @@ class Ejecutor:
         with db.junto(self.conn):
             self._accion("dm", c, "simulado" if cfg["modo_prueba"] else "ok", ahora, texto_id, seguidor=seguidor)
             self._dm_enviado(c, cfg, ahora)
-            if pausa_previa:
-                self.conn.execute(
-                    "INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('pausa_privados_fin', ?, ?)",
-                    (f"Los privados vuelven a llegar (@{c['usuario']}) tras {pausa_previa.nivel} "
-                     f"{'aviso' if pausa_previa.nivel == 1 else 'avisos'}: la próxima pausa vuelve a ser de "
-                     f"{reglas.texto_duracion(reglas.PAUSAS_PRIVADOS[0])}", iso(ahora)))
-        if pausa_previa:
-            log.info("Los privados vuelven a llegar tras %s avisos: escalera de pausas a cero", pausa_previa.nivel)
+            self._fin_de_pausa(c["usuario"], pausa_previa, ahora)
         textos.marcar_usado(self.conn, texto_id)
         self.ritmo.hecho("dm", ahora)
         return Paso(True, comentario_id=cid)
+
+    def _fin_de_pausa(self, usuario: str, pausa_previa, ahora: datetime) -> None:
+        """Llegó un privado tras una o más pausas: la escalera vuelve a empezar y queda en el registro (va dentro del
+        grupo de cambios de quien llama)."""
+        if not pausa_previa:
+            return
+        self.conn.execute(
+            "INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('pausa_privados_fin', ?, ?)",
+            (f"Los privados vuelven a llegar (@{usuario}) tras {pausa_previa.nivel} "
+             f"{'aviso' if pausa_previa.nivel == 1 else 'avisos'}: la próxima pausa vuelve a ser de "
+             f"{reglas.texto_duracion(reglas.PAUSAS_PRIVADOS[0])}", iso(ahora)))
+        log.info("Los privados vuelven a llegar tras %s avisos: escalera de pausas a cero", pausa_previa.nivel)
 
     def _apuntar_rechazo(self, usuario: str, ahora: datetime) -> None:
         with db.junto(self.conn):
@@ -424,10 +429,12 @@ class Ejecutor:
             # (antes acababa en «dudoso» para siempre). Nunca se reenvía a ciegas.
             return Paso(True, comentario_id=c["id"])
         self.ritmo.hecho("dm" if visto else "perfil", ahora)  # abrir el chat también es una acción: pausa normal
+        pausa_previa = None if cfg["modo_prueba"] or not visto else reglas.ultima_pausa_privados(self.conn)
         with db.junto(self.conn):
             if visto:
                 self._accion("dm", c, "simulado" if cfg["modo_prueba"] else "ok", ahora)
                 self._dm_enviado(c, cfg, ahora)
+                self._fin_de_pausa(c["usuario"], pausa_previa, ahora)  # auditoría 29 nov #30
             elif visto is False:
                 # Auditoría 29 nov #7: el chat abre y no hay ningún mensaje nuestro que llegara (corte antes de escribir,
                 # o TikTok no lo dejó pasar). Nunca se reenvía a ciegas: como un privado que no llegó (D47), se le
@@ -695,6 +702,9 @@ class Ejecutor:
         seguidor = tipo == "bienvenida"
         # «simulado» (modo de prueba): no le llegó nada; al pasar a real se repone (reglas.reponer_simulados).
         final = "dudoso" if resultado == "dudoso" else ("simulado" if cfg["modo_prueba"] else "enviado")
+        # #30: un privado a mano o una bienvenida que llegan también devuelven la escalera de pausas a cero.
+        cuenta = final == "enviado" and accion in ("dm", "bienvenida")
+        pausa_previa = reglas.ultima_pausa_privados(self.conn) if cuenta else None
         with db.junto(self.conn):  # todo junto (hallazgo 20)
             self.conn.execute(
                 "INSERT INTO acciones (tipo, texto_id, resultado, hecho_en, seguidor, duracion_ms) VALUES (?, ?, ?, ?, ?, ?)",
@@ -712,6 +722,7 @@ class Ejecutor:
                                   (f"TikTok no dejó pasar la bienvenida a @{k['usuario']} (código 7195)", iso(ahora)))
             elif tipo in ("dm", "bienvenida"):  # como antes: el «dudoso» de estos cuenta como enviado (D46)
                 reglas.marcar_contactado(self.conn, k["user_id"], "dm_enviado" if tipo == "dm" else "bienvenida", ahora)
+            self._fin_de_pausa(k["usuario"], pausa_previa, ahora)
         textos.marcar_usado(self.conn, texto_id)
         self.ritmo.hecho(accion, ahora)
         return Paso(True, freno=self._si_empieza_pausa(ahora, rechazado=True) if rechazada else None)

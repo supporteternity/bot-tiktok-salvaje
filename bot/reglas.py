@@ -83,6 +83,11 @@ NO_LLEGAN_SEGUIDOS = 10
 PAUSAS_PRIVADOS = (timedelta(hours=1), timedelta(hours=4), timedelta(hours=24))
 
 
+# Un privado nuestro que llegó a quien no había escrito (de un comentario, a mano o de bienvenida): con él la escalera
+# de pausas vuelve a empezar. Antes solo contaban los de comentarios (auditoría 29 nov #30).
+LLEGO = "tipo IN ('dm', 'bienvenida') AND resultado = 'ok'"
+
+
 @dataclass(frozen=True)
 class PausaPrivados:
     hasta: datetime
@@ -102,11 +107,10 @@ def texto_duracion(d: timedelta) -> str:
 def ultima_pausa_privados(conn: sqlite3.Connection) -> PausaPrivados | None:
     """La última pausa desde el último privado que llegó (vigente o ya pasada); None si no hubo ninguna.
 
-    Se recorre lo que pasó después de ese privado: privados a quien comentó que no llegaron («dudoso», o «aviso»
+    Se recorre lo que pasó después de ese privado (de un comentario, a mano o de bienvenida, #30): privados a quien comentó que no llegaron («dudoso», o «aviso»
     de la versión D65) y rechazos 7195 (eventos `privado_rechazado`). Los mensajes a mano y las respuestas en la
     conversación (sin comentario) no cuentan."""
-    ok = conn.execute("SELECT id, hecho_en FROM acciones WHERE tipo = 'dm' AND comentario_id IS NOT NULL "
-                      "AND resultado = 'ok' ORDER BY id DESC LIMIT 1").fetchone()
+    ok = conn.execute(f"SELECT id, hecho_en FROM acciones WHERE {LLEGO} ORDER BY id DESC LIMIT 1").fetchone()
     desde_id, desde = (ok[0], ok[1]) if ok else (0, "")
     rechazos = [f[0] for f in conn.execute(
         "SELECT creado_en FROM eventos WHERE tipo = 'privado_rechazado' AND creado_en > ? ORDER BY id", (desde,))]
@@ -146,8 +150,7 @@ def privados_en_pausa(conn: sqlite3.Connection, ahora: datetime) -> datetime | N
 
 def privados_seguidos_sin_llegar(conn: sqlite3.Connection) -> int:
     """Cuántos privados seguidos a quien comentó no llegaron desde el último que sí (para el registro)."""
-    ok = conn.execute("SELECT COALESCE(MAX(id), 0) FROM acciones WHERE tipo = 'dm' AND comentario_id IS NOT NULL "
-                      "AND resultado = 'ok'").fetchone()[0]
+    ok = conn.execute(f"SELECT COALESCE(MAX(id), 0) FROM acciones WHERE {LLEGO}").fetchone()[0]
     return conn.execute("SELECT COUNT(*) FROM acciones WHERE tipo = 'dm' AND comentario_id IS NOT NULL "
                         "AND resultado IN ('dudoso', 'aviso') AND id > ?", (ok,)).fetchone()[0]
 
