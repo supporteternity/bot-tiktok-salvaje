@@ -2,7 +2,8 @@
 
 | Situación                                        | Qué hace                                         |
 |--------------------------------------------------|--------------------------------------------------|
-| Aviso (demasiado rápido, restringido, desconocido)| baja 1 nivel, espera 24 h                        |
+| Aviso (demasiado rápido, restringido)            | baja 1 nivel, espera 24 h                        |
+| Ventana o aviso que el bot no conoce             | parado_revision (auditoría 29 nov #29)           |
 | 2.º aviso en 7 días                              | baja otro nivel, espera 48 h                     |
 | 3.er aviso en 7 días                             | parado_revision (no vuelve solo)                 |
 | Captcha o verificación                           | parado_revision inmediato                        |
@@ -26,7 +27,7 @@ from bot import config, ritmo
 from bot import redaccion as r
 from bot.ritmo import _fecha, iso
 
-AVISOS_DE_RITMO = ("demasiado_rapido", "restringido", "desconocido")
+AVISOS_DE_RITMO = ("demasiado_rapido", "restringido")
 AVISOS_DE_PERSONA = ("captcha", "verificacion")
 ERRORES_SEGUIDOS = 5
 PAUSA_ERRORES = timedelta(minutes=30)
@@ -143,6 +144,24 @@ class Freno:
                     "Qué tienes que hacer:\n"
                     "1. Mira la captura que va con este correo y lee el aviso.\n"
                     "2. Si habla de la otra persona (no puede recibir mensajes, privacidad…), abre «Panel del bot» y "
+                    "pulsa «Reanudar».\n"
+                    "3. Si habla de tu cuenta (bloqueo, límite, normas…), no reanudes: espera un día y escribe a soporte "
+                    f"con este correo.{_con_captura(captura)}{r.tecnico(detalle)}", captura))
+
+            if clase == "desconocido":
+                # Auditoría 29 nov #29 (decisión del usuario): ante una ventana de TikTok que el bot no conoce, se para y
+                # avisa a una persona («ante un aviso, se para»). Antes frenaba 24 h y seguía solo. No baja el nivel ni
+                # cuenta como aviso de ritmo: puede ser una ventana normal que TikTok estrenó.
+                self._evento("aviso_desconocido", detalle, captura, ahora)
+                self._poner_modo("parado_revision", None, "Parado: TikTok enseñó una ventana que el bot no conoce")
+                return Resultado("parado_revision", None, Alerta(
+                    "necesita_persona",
+                    r.asunto(r.TE_NECESITA, "Te necesita: TikTok enseñó una ventana que el bot no conoce"),
+                    "TikTok enseñó una ventana o un aviso que el bot no conoce. Para cuidar la cuenta, el bot se paró y "
+                    "no sigue hasta que alguien lo mire.\n\n"
+                    "Qué tienes que hacer:\n"
+                    "1. Mira la captura que va con este correo.\n"
+                    "2. Si es una ventana normal de TikTok (novedades, cookies, una encuesta…), abre «Panel del bot» y "
                     "pulsa «Reanudar».\n"
                     "3. Si habla de tu cuenta (bloqueo, límite, normas…), no reanudes: espera un día y escribe a soporte "
                     f"con este correo.{_con_captura(captura)}{r.tecnico(detalle)}", captura))

@@ -139,7 +139,7 @@ def test_soporte_quita_una_falsa_alarma(conn):
     """Caso real del ensayo (25 nov): una ventana normal de TikTok frenó 24 h. Soporte la quita desde el panel."""
     config.guardar(conn, "nivel_ritmo", 2)
     f = freno.Freno(conn)
-    f.aviso("desconocido", "Ventana desconocida", None, AHORA)
+    f.aviso("demasiado_rapido", "Ventana desconocida", None, AHORA)
     assert f.quitar_falsa_alarma(AHORA + timedelta(minutes=5)) is True
     e = estado(conn)
     assert e["modo"] == "activo" and e["frenado_hasta"] is None and e["frenos_7d"] == 0
@@ -154,3 +154,15 @@ def test_quitar_falsa_alarma_solo_si_esta_frenado(conn):
     f.aviso("captcha", "", None, AHORA)
     assert f.quitar_falsa_alarma(AHORA) is False
     assert estado(conn)["modo"] == "parado_revision"
+
+
+def test_ventana_desconocida_para_al_bot_hasta_que_una_persona_la_mire(conn):
+    """Auditoría 29 nov #29 (decisión del usuario): ante una ventana de TikTok que el bot no conoce, se para y avisa a
+    una persona (CLAUDE.md: «ante un aviso, se para y avisa»). Antes frenaba 24 h y seguía solo."""
+    config.guardar(conn, "nivel_ritmo", 2)
+    r = freno.Freno(conn).aviso("desconocido", "Ventana desconocida: «Algo nuevo»", "v.png", AHORA)
+    assert r.modo == "parado_revision" and r.hasta is None
+    assert r.alerta.tipo == "necesita_persona" and r.alerta.captura == "v.png"
+    assert "Reanudar" in r.alerta.cuerpo
+    assert freno.Freno(conn).estado(AHORA + timedelta(days=3)).modo == "parado_revision"  # no vuelve solo
+    assert config.leer(conn, "nivel_ritmo") == 2  # no baja el nivel: puede no ser un aviso de ritmo

@@ -40,12 +40,14 @@ EVENTOS: dict[str, tuple[str, str]] = {
     "sesion_cerrada": ("TikTok cerró la sesión", "critico"),
     "cuenta_empresa": ("Cuenta de empresa: no se pueden escribir privados", "critico"),
     "aviso_chat": ("Aviso desconocido de TikTok en el chat", "critico"),
+    "aviso_desconocido": ("Ventana de TikTok que el bot no conoce", "critico"),
     "aviso_tiktok": ("Aviso de TikTok (demasiado rápido, restringido…)", "critico"),
     "alerta_pendiente": ("Alerta urgente sin enviar (se reintenta)", "critico"),
     "error": ("Error del bot", "error"),
     "pausa_errores": ("Pausa de 30 min por errores seguidos", "error"),
     "alerta_fallida": ("No salió un correo de aviso", "error"),
     "reinicio_cuelgue": ("El bot se trabó y se reinició solo", "error"),
+    "bot_reactivado": ("El bot estaba parado y el panel lo volvió a arrancar", "aviso"),
     "freno": ("Freno por aviso de TikTok", "aviso"),
     "pausa_privados": ("Pausa de mensajes privados", "aviso"),
     "privado_rechazado": ("TikTok rechazó un privado (7195)", "aviso"),
@@ -66,8 +68,8 @@ EVENTOS: dict[str, tuple[str, str]] = {
     "autoprueba": ("Revisión diaria de pantallas", "info"),
     "cuenta": ("Cuenta de TikTok", "info"),
 }
-TIKTOK = ("captcha", "sesion_cerrada", "cuenta_empresa", "aviso_chat", "aviso_tiktok", "freno", "pausa_privados",
-          "pausa_privados_fin", "privado_rechazado", "privado_no_llego", "reanudar")
+TIKTOK = ("captcha", "sesion_cerrada", "cuenta_empresa", "aviso_chat", "aviso_desconocido", "aviso_tiktok", "freno",
+          "pausa_privados", "pausa_privados_fin", "privado_rechazado", "privado_no_llego", "reanudar")
 ERRORES = tuple(t for t, (_, n) in EVENTOS.items() if n in ("error", "critico"))
 # Acciones del panel que son un aviso (alguien que no debía, o una contraseña mal).
 _PANEL_AVISO = re.compile(r"^(Sin permiso|Contraseña incorrecta)")

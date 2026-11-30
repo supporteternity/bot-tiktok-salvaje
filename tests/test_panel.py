@@ -399,7 +399,7 @@ def test_soporte_quita_un_freno_falso_con_su_clave(cliente, conn):
     from bot.freno import Freno
 
     config.guardar_secretos({"SOPORTE_CLAVE": config.resumen_clave("soporte123")})
-    Freno(conn).aviso("desconocido", "Ventana desconocida", None, AHORA)
+    Freno(conn).aviso("demasiado_rapido", "Ventana desconocida", None, AHORA)
     assert "Quitar el freno" in cliente.get("/").text
     r = cliente.post("/quitar-freno", data={"clave_soporte": "mala"}, follow_redirects=False)
     assert r.status_code == 303 and "clave" in r.headers["location"]
