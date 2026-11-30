@@ -69,9 +69,6 @@ def _poner_estado(conn: sqlite3.Connection, cid: str, estado: str, ahora: dateti
 NO_ENTREGADO = "dm_no_entregado"  # TikTok no dejó pasar su privado (D47)
 # Con estos resultados la persona sí recibió (o ya tenía) nuestro mensaje privado: se le puede volver a escribir.
 LE_LLEGO = ("dm_enviado", "ya_hablado", "bienvenida")
-# D49: entre un mensaje privado y el siguiente a la misma persona (por comentar en otro reel), como mínimo esto.
-# Dos enlaces seguidos a la misma persona parecen spam y TikTok lo castiga.
-ESPERA_OTRO_REEL = timedelta(hours=24)
 
 # Freno de privados (27 nov). Visto con TikTok real (26 nov): tras varios privados rechazados («no se envió para
 # proteger nuestra comunidad»), TikTok siguió rechazando todos los siguientes, y cada intento alargaba el castigo.
@@ -156,22 +153,13 @@ def privados_seguidos_sin_llegar(conn: sqlite3.Connection) -> int:
 
 
 def reel_nuevo(conn: sqlite3.Connection, c: sqlite3.Row, ahora: datetime) -> bool:
-    """D49 (pedido del usuario, 26 nov): quien ya recibió el enlace y comenta en un reel donde nunca había comentado
-    vuelve a recibir el mensaje privado (en el mismo reel, solo el recordatorio público, D35). No si la lleva el
-    equipo (dio su número o pidió una persona), si nunca le llegó un privado (cerrado / TikTok no lo dejó) ni si el
-    último fue hace menos de ESPERA_OTRO_REEL (comentó en dos reels seguidos: un solo enlace)."""
-    k = conn.execute("SELECT contactado, resultado, etapa, humano, contactado_en FROM contactos WHERE user_id = ?",
+    """¿Se le vuelve a intentar el privado a quien ya fue atendida y comenta en un reel donde nunca había comentado?
+    Solo si nunca le llegó (TikTok no lo dejó pasar, 27 nov): se le intenta otra vez, sin esperar.
+    Auditoría 29 nov #4 (decisión del usuario): a quien ya recibió el enlace NUNCA se le manda otro privado, aunque
+    comente en otro reel (antes D49 lo repetía pasadas 24 h). Tampoco si la lleva el equipo o está en etapa C/D."""
+    k = conn.execute("SELECT contactado, resultado, etapa, humano FROM contactos WHERE user_id = ?",
                      (c["user_id"],)).fetchone()
-    if not k or not k["contactado"] or k["humano"] or k["etapa"] in ("C", "D"):
-        return False
-    if k["resultado"] == NO_ENTREGADO:
-        # 27 nov (pedido del usuario): a quien TikTok no le dejó pasar el privado y comenta en otro reel se le vuelve a
-        # intentar, sin esperar 24 h (nunca recibió el enlace: no son dos enlaces seguidos). Si tampoco llega, se le
-        # contesta en público en ese reel; si los privados están en pausa (D50), solo en público.
-        pass
-    elif k["resultado"] not in LE_LLEGO:
-        return False
-    elif not k["contactado_en"] or _fecha(k["contactado_en"]) > ahora - ESPERA_OTRO_REEL:
+    if not k or not k["contactado"] or k["humano"] or k["etapa"] in ("C", "D") or k["resultado"] != NO_ENTREGADO:
         return False
     antes = conn.execute("SELECT 1 FROM comentarios WHERE user_id = ? AND reel_id = ? AND id != ? AND estado != 'en_cola' "
                          "LIMIT 1", (c["user_id"], c["reel_id"], c["id"])).fetchone()

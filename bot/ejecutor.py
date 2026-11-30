@@ -199,7 +199,8 @@ class Ejecutor:
                 return Paso(True, comentario_id=cid)
 
             c = self._unificar_contacto(c, perfil)
-            otra_vez = bool(c["contactado"]) and reglas.reel_nuevo(self.conn, c, ahora)  # D49: comenta en otro reel
+            # Solo a quien nunca le llegó y comenta en otro reel (auditoría 29 nov #4: quien ya tiene el enlace, nunca).
+            otra_vez = bool(c["contactado"]) and reglas.reel_nuevo(self.conn, c, ahora)
             if c["contactado"] and not otra_vez:
                 self.ritmo.hecho("perfil", ahora)
                 self._estado(cid, "saltado_contactado", ahora)
@@ -219,11 +220,10 @@ class Ejecutor:
 
             texto_id, texto = textos.preparar(self.conn, "dm", perfil.nombre or c["nombre"], c["reel_id"], self.rng)
             self._estado(cid, "dm_enviando", ahora)  # ANTES de pulsar enviar (§6)
-            # D36: si ya tiene el enlace en el chat, no se repite… salvo D49 (otro reel: se le escribe a propósito).
-            # A quien nunca le llegó (27 nov) sí se le mira el chat: si ya tiene el enlace, no se repite.
+            # D36: si ya tiene el enlace en el chat, no se repite (también a quien nunca le llegó, 27 nov).
             try:
                 resultado = self.pantallas.enviar_dm(c["usuario"], texto, simulado=cfg["modo_prueba"],
-                                                     solo_si_nuevo=not otra_vez or c["resultado_contacto"] == NO_ENTREGADO,
+                                                     solo_si_nuevo=True,
                                                      user_id=id_tiktok(c["user_id"]))
             finally:
                 self._apuntar_aceptacion(ahora)
@@ -341,7 +341,7 @@ class Ejecutor:
     def _sin_privado(self, c: sqlite3.Row, ahora: datetime) -> Paso:
         """Pausa de privados: no se intenta. Se le contesta en público y, si escribe, recibe el enlace en esa
         conversación (igual que si TikTok no hubiera dejado pasar el privado, D47). Quien ya tenía el enlace
-        (D49, otro reel) no recibe nada más."""
+        no recibe nada más."""
         with db.junto(self.conn):
             if c["contactado"] and c["resultado_contacto"] in reglas.LE_LLEGO:
                 self._estado(c["id"], "saltado_contactado", ahora)

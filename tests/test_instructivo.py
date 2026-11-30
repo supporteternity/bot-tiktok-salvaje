@@ -99,19 +99,20 @@ def test_vuelve_a_comentar_en_el_mismo_reel_recordatorio_una_vez_al_dia(todo):
     assert tipos_publicos(p)[-1] in textos.TEXTOS_INSTRUCTIVO["recordatorio"]
 
 
-def test_comenta_en_otro_reel_recibe_otra_vez_el_mensaje_privado(todo):
-    """D49 (pedido del usuario, 26 nov): ya recibió el enlace y comenta en un reel donde nunca había comentado →
-    otra vez el mensaje privado (aunque el enlace ya esté en el chat). Un segundo reel el mismo día: solo uno."""
+def test_comenta_en_otro_reel_no_recibe_otra_vez_el_mensaje_privado(todo):
+    """Auditoría 29 nov #4 (decisión del usuario, anula D49 en esta parte): «una sola vez por persona». Quien ya
+    recibió el enlace y comenta en otro reel, aunque hayan pasado más de 24 h, no recibe otro privado: como mucho el
+    recordatorio público (D35)."""
     conn, p, r, ej, _ = todo
     meter_comentario(conn, "c1", "ana", hace_min=60 * 30)
     hasta_parar(ej, AHORA - timedelta(hours=26))  # atendida hace más de un día
-    p.ya_hablados.add("ana")  # su chat ya tiene nuestro enlace
     meter_comentario(conn, "c2", "ana", reel="r2", hace_min=5)
     meter_comentario(conn, "c3", "ana", reel="r3", hace_min=4)
     hasta_parar(ej)
-    assert len(p.envios) == 2 and "utm_content=r2" in p.envios[1][1]
-    assert estado(conn, "c2") == "completado"
-    assert estado(conn, "c3") == "saltado_contactado"  # dos enlaces seguidos parecen spam: el de r3 no sale
+    hasta_parar(ej, AHORA + timedelta(days=5))
+    assert len(p.envios) == 1
+    assert estado(conn, "c2") in ("completado_recordatorio", "saltado_contactado")
+    assert estado(conn, "c3") == "saltado_contactado"
 
 
 def test_otro_reel_pero_atendida_hace_poco_solo_un_enlace(todo):
