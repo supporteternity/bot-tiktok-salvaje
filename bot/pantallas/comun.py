@@ -49,15 +49,15 @@ class Contexto:
         self.pagina.goto(url, wait_until="domcontentloaded", timeout=self.carga_ms)
         self.revisar()
 
-    def error(self, detalle: str) -> ErrorPantalla:
-        """ErrorPantalla con captura (PNG + HTML) para revisar a distancia. Se usa con `raise ctx.error(...)`."""
+    def error(self, detalle: str, clase: type[ErrorPantalla] = ErrorPantalla) -> ErrorPantalla:
+        """ErrorPantalla (o `clase`) con captura (PNG + HTML) para revisar a distancia. Se usa con `raise ctx.error(...)`."""
         captura = None
         try:
             png, _ = self.nav.captura("error-" + detalle[:40])
             captura = str(png)
         except Exception as e:  # noqa: BLE001 — sin captura también hay que avisar
             log.warning("No se pudo guardar la captura: %s", e)
-        return ErrorPantalla(detalle, captura)
+        return clase(detalle, captura)
 
     def aparece(self, loc: Locator, ms: int | None = None) -> bool:
         try:

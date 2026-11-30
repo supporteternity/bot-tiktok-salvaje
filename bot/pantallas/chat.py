@@ -22,7 +22,7 @@ import time
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
-from bot.pantallas import AvisoTikTok, ErrorPantalla, ResultadoEnvio
+from bot.pantallas import AvisoTikTok, ChatSinConfirmar, ErrorPantalla, ResultadoEnvio
 from bot.pantallas import perfil as pantalla_perfil
 from bot.pantallas.comun import Contexto, escrito_bien, normalizar, teclear, vaciar
 from bot.selectores import AVISOS_CHAT, RUTA_CENTRO_EMPRESAS, sel, url_chat, url_perfil
@@ -32,6 +32,10 @@ log = logging.getLogger("bot.pantallas.chat")
 FALLOS_ATAJO = 3  # fallos seguidos del enlace directo al chat antes de dejar de usarlo
 PASO_ESPERA_MS = 250  # cada cuánto se mira, mientras se espera el chat, si TikTok llevó al Centro para empresas
 ESPERA_CHAT_NUEVO_MS = 4_000  # cuenta de empresa: margen antes de dar por nuevo un chat con la cabecera vacía
+# 30 nov: antes de teclear, a que salga la lista de mensajes (como mucho) y un momento para que el chat se asiente.
+ESPERA_LISTA_MS = 3_000
+ASENTAR_ANTES_DE_ESCRIBIR_MS = 800
+INTENTOS_ESCRIBIR = 2  # si el texto no queda bien, se borra y se teclea otra vez una sola vez
 PREFIJO_VERIFICAR = 30  # caracteres del principio del texto que tienen que verse en el mensaje enviado
 # Un enlace en un mensaje: «https://…», «www.…» o un dominio suelto («academia.com/clase»).
 _ENLACE = re.compile(r"https?://|www\.|\b[\w-]+\.(?:com|net|org|io|co|mx|us|app|link|ly|me|info|site|online|page)\b", re.I)
@@ -169,10 +173,10 @@ def abrir(ctx: Contexto, usuario: str, solo_mirar: bool = False, user_id: str | 
         # Puede ser que aún esté cargando: se da un margen a que salga el nombre.
         if ctx.aparece(llena, 3_000) and not cabecera.count():
             ctx.revisar()
-            raise ctx.error(f"Se abrió el chat de otra persona en lugar del de @{usuario}")
+            raise ctx.error(f"Se abrió el chat de otra persona en lugar del de @{usuario}", ChatSinConfirmar)
         if not cabecera.count() and not _chat_nuevo_con(ctx, usuario, solo_mirar):
             ctx.revisar()
-            raise ctx.error(f"No se pudo confirmar que el chat abierto es el de @{usuario}")
+            raise ctx.error(f"No se pudo confirmar que el chat abierto es el de @{usuario}", ChatSinConfirmar)
     return _editor_o_cerrado(ctx, usuario, aceptar)
 
 
@@ -210,7 +214,7 @@ def _abrir_empresa(ctx: Contexto, usuario: str, user_id: str | None, solo_mirar:
         return
     if llena.count():
         ctx.revisar()
-        raise ctx.error(f"Se abrió el chat de otra persona en lugar del de @{usuario} (cuenta de empresa)")
+        raise ctx.error(f"Se abrió el chat de otra persona en lugar del de @{usuario} (cuenta de empresa)", ChatSinConfirmar)
     if _conversacion_abierta_es_de(ctx, uid):
         return
     # Revisión 30 nov: la lista y los mensajes cargan aparte (y despacio). Antes de dar el chat por NUEVO se espera a
@@ -229,7 +233,8 @@ def _abrir_empresa(ctx: Contexto, usuario: str, user_id: str | None, solo_mirar:
         log.info("Chat nuevo con @%s (cuenta de empresa): cabecera vacía, nada seleccionado y sin mensajes", usuario)
         return
     ctx.revisar()
-    raise ctx.error(f"No se pudo confirmar que el chat abierto es el de @{usuario} (cuenta de empresa)")
+    raise ctx.error(f"No se pudo confirmar que el chat abierto es el de @{usuario} (cuenta de empresa)",
+                    ChatSinConfirmar)
 
 
 def _atajo_usable(ctx: Contexto, user_id: str | None) -> bool:
@@ -354,13 +359,7 @@ def _enviar(ctx: Contexto, usuario: str, texto: str, simulado: bool, solo_si_nue
             log.info("Hay mensajes nuestros con @%s pero ninguno con enlace: se le manda el enlace", usuario)
     antes = propios.count()
     editor = ctx.loc(sel("chat_editor")).first
-    if normalizar(editor.inner_text()):
-        vaciar(ctx, editor)  # borrador de otra vez: fuera
-    teclear(ctx, editor, texto)
-    ctx.revisar()
-    if not escrito_bien(editor, texto):
-        vaciar(ctx, editor)
-        raise ctx.error("El texto escrito en el chat no coincide con el que había que escribir")
+    _escribir(ctx, editor, texto)
 
     if simulado:  # modo de prueba: todo menos pulsar enviar
         vaciar(ctx, editor)
@@ -405,6 +404,32 @@ def _enviar(ctx: Contexto, usuario: str, texto: str, simulado: bool, solo_si_nue
         log.warning("El mensaje a @%s salió en pantalla pero TikTok no lo guardó: se le invitará en público a escribir",
                     usuario)
     return resultado
+
+
+def _escribir(ctx: Contexto, editor, texto: str) -> None:
+    """Escribe el texto en el chat y comprueba que quedó tal cual. 30 nov (primer día con el cliente, cuenta de
+    empresa): el chat termina de cargar mientras se teclea y se pierden letras. Antes de teclear se deja asentar
+    el chat; si aun así no coincide, se borra y se teclea otra vez UNA vez. Si sigue sin coincidir, el error dice
+    qué quedó escrito (para soporte)."""
+    ctx.aparece(ctx.loc(sel("chat_lista_mensajes")), ESPERA_LISTA_MS)
+    ctx.pagina.wait_for_timeout(ASENTAR_ANTES_DE_ESCRIBIR_MS)
+    for intento in range(INTENTOS_ESCRIBIR):
+        if normalizar(editor.inner_text()):
+            vaciar(ctx, editor)  # borrador de otra vez (o el intento anterior): fuera
+        teclear(ctx, editor, texto)
+        ctx.revisar()
+        if escrito_bien(editor, texto):
+            return
+        quedo = normalizar(editor.inner_text())
+        log.warning("Intento %s: el texto del chat no coincide (quedó «%s»)", intento + 1, quedo[:80])
+        vaciar(ctx, editor)
+        ctx.pagina.wait_for_timeout(ASENTAR_ANTES_DE_ESCRIBIR_MS)
+    raise ctx.error("El texto escrito en el chat no coincide con el que había que escribir "
+                    f"(quedó «{_recorte(quedo)}» y tenía que ser «{_recorte(normalizar(texto))}»)")
+
+
+def _recorte(t: str, n: int = 60) -> str:
+    return t if len(t) <= n else t[:n] + "…"
 
 
 def _guardado(ctx: Contexto, usuario: str, texto: str, user_id: str | None = None) -> ResultadoEnvio:

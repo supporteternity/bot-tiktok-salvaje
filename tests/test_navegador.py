@@ -136,18 +136,45 @@ def test_sin_carpeta_de_capturas_no_falla(datos):
     assert navegador.limpiar_capturas() == []
 
 
-def test_captura_de_un_chat_no_guarda_los_mensajes_ni_los_nombres(datos):
-    """Auditoría 29 nov #13: una captura de error dentro de un chat (PNG + HTML) podía llevar el teléfono de un lead y
-    se adjuntaba al correo de alerta. En las páginas de mensajes, la captura sale con los mensajes y nombres borrosos
-    y el HTML no se guarda."""
+def test_captura_de_un_chat_nitida_en_local_y_borrosa_para_el_correo(datos):
+    """30 nov (decisión del usuario): la captura del panel va nítida y con el HTML completo (se quedan en el
+    ordenador del cliente). Auditoría 29 nov #13 sigue: lo que va por correo es la copia «-correo» con mensajes y
+    nombres borrosos, nunca la nítida ni el HTML."""
+    from bot import alertas
+
     chat = ('<div data-e2e="dm-new-conversation-nickname">Ana López</div>'
             '<div data-e2e="dm-new-chat-item"><p data-e2e="dm-new-message-text">mi número es 801 555 1234</p></div>')
     with navegador.Navegador(visible=False) as nav:
         nav.pagina.route("https://www.tiktok.com/**", lambda ruta: ruta.fulfill(body=chat, content_type="text/html"))
         nav.pagina.goto("https://www.tiktok.com/messages?lang=es")
         png, html = nav.captura("aviso-chat")
-        assert png.is_file()
-        texto = html.read_text(encoding="utf-8")
-        assert "801 555 1234" not in texto and "Ana López" not in texto
+        correo = navegador.copia_para_correo(png)
+        assert png.is_file() and correo.is_file() and png.read_bytes() != correo.read_bytes()
+        assert "801 555 1234" in html.read_text(encoding="utf-8")  # HTML completo, en local
+        assert alertas.adjunto_para_correo(str(png)) == str(correo)  # el correo lleva la borrosa
         # después de capturar, la página vuelve a estar como estaba (el bot sigue usándola)
         assert nav.pagina.evaluate("document.querySelectorAll('style[data-bot-privado]').length") == 0
+
+
+def test_captura_full_hd_sin_cambiar_la_pagina(datos):
+    """30 nov: antes salían de 1280×720 (el tamaño de la ventana). Ahora al menos 1920 de ancho, y la página que ve
+    TikTok no cambia de tamaño ni de densidad."""
+    import struct
+
+    with navegador.Navegador(visible=False) as nav:
+        nav.pagina.set_content("<p>hola</p>")
+        antes = nav.pagina.evaluate("[innerWidth, innerHeight, devicePixelRatio]")
+        png, _ = nav.captura("full hd")
+        ancho, alto = struct.unpack(">II", png.read_bytes()[16:24])
+        assert ancho >= navegador.ANCHO_CAPTURA and alto >= ancho * antes[1] / antes[0] - 2
+        assert nav.pagina.evaluate("[innerWidth, innerHeight, devicePixelRatio]") == antes
+        assert not navegador.copia_para_correo(png).exists()  # fuera de los chats no hace falta copia
+
+
+def test_sin_copia_borrosa_el_correo_adjunta_la_captura(tmp_path):
+    from bot import alertas
+
+    png = tmp_path / "x.png"
+    png.write_bytes(b"png")
+    assert alertas.adjunto_para_correo(str(png)) == str(png)
+    assert alertas.adjunto_para_correo(None) is None

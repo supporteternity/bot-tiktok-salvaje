@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 import re
 import sys
@@ -58,6 +59,17 @@ _OCULTAR_CHATS = """(todo) => {
                   '{ filter: blur(10px) !important; }';
   (document.head || document.documentElement).appendChild(s);
 }"""
+
+
+# 30 nov: las capturas salen al menos Full HD de ancho (antes 1280×720, el tamaño de la ventana del bot).
+ANCHO_CAPTURA = 1920
+ESCALA_MAXIMA = 3
+SUFIJO_CORREO = "-correo"
+
+
+def copia_para_correo(png: Path) -> Path:
+    """La copia de una captura que puede ir por correo (mensajes y nombres de los chats borrosos)."""
+    return png.with_name(png.stem + SUFIJO_CORREO + png.suffix)
 
 
 def carpeta_capturas() -> Path:
@@ -180,26 +192,56 @@ class Navegador:
     # ------------------------------------------------------------ utilidades
 
     def captura(self, nombre: str) -> tuple[Path, Path]:
-        """Guarda PNG + HTML de la página actual. Devuelve sus rutas."""
+        """Guarda PNG + HTML de la página actual. Devuelve sus rutas.
+        30 nov (el cliente veía las capturas borrosas y pequeñas, 1280×720; decisión del usuario): la PNG se guarda
+        NÍTIDA y con al menos `ANCHO_CAPTURA` píxeles de ancho (Full HD), y el HTML completo, para ver qué enseñaba
+        TikTok. Las dos se quedan en el ordenador del cliente (las ve en el panel, con contraseña). El correo es otra
+        cosa: en un chat o en la bandeja (auditoría 29 nov #13: puede llevar el teléfono de un lead) se guarda además
+        una copia «-correo.png» con mensajes y nombres borrosos, y el correo adjunta esa (alertas.adjunto_para_correo)."""
         limpio = re.sub(r"[^\w-]+", "_", nombre).strip("_") or "captura"
         base = carpeta_capturas() / f"{datetime.now():%Y%m%d-%H%M%S}-{limpio}"
         png, html = base.with_suffix(".png"), base.with_suffix(".html")
-        if "/messages" not in (self.pagina.url or ""):
-            self.pagina.screenshot(path=str(png))
-            html.write_text(self.pagina.content(), encoding="utf-8")
-            return png, html
-        # Auditoría 29 nov #13: en un chat o en la bandeja, los mensajes y nombres pueden llevar el teléfono de un lead,
-        # y la captura se adjunta al correo de alerta. Se capturan borrosos y el HTML (con todo el texto) no se guarda.
-        # Centro para empresas (cuenta de empresa, 30 nov): otra aplicación cuyos selectores no se conocen → borrosa
-        # entera (la captura del aviso se adjunta al correo).
-        self.pagina.evaluate(_OCULTAR_CHATS, urlparse(self.pagina.url or "").path.startswith("/business-suite"))
-        try:
-            self.pagina.screenshot(path=str(png))
-        finally:
-            self.pagina.evaluate("document.querySelectorAll('style[data-bot-privado]').forEach(e => e.remove())")
-        html.write_text(f"<!-- Captura de {self.pagina.url.split('?')[0]}: el HTML de los chats no se guarda "
-                        "(puede llevar teléfonos de leads). -->\n", encoding="utf-8")
+        html.write_text(self.pagina.content(), encoding="utf-8")
+        self._foto(png)
+        if "/messages" in (self.pagina.url or ""):
+            # Centro para empresas (cuenta de empresa, 30 nov): otra aplicación cuyos selectores no se conocen →
+            # la copia del correo va borrosa entera.
+            self.pagina.evaluate(_OCULTAR_CHATS, urlparse(self.pagina.url or "").path.startswith("/business-suite"))
+            try:
+                self._foto(copia_para_correo(png))
+            finally:
+                self.pagina.evaluate("document.querySelectorAll('style[data-bot-privado]').forEach(e => e.remove())")
         return png, html
+
+    def _foto(self, ruta: Path) -> None:
+        """Captura de lo que se ve, con al menos `ANCHO_CAPTURA` píxeles de ancho. Durante la foto se sube la densidad
+        de píxeles (mismo tamaño de página) y después se vuelven a poner los valores EXACTOS de antes. La sesión de
+        Chrome se queda abierta: al cerrarla, Chrome quita todos los ajustes de pantalla y la página cambiaba de tamaño
+        (visto al probarlo, 30 nov). Si algo falla, la captura normal de Playwright."""
+        pagina = self.pagina
+        try:
+            w, h, densidad = pagina.evaluate("[innerWidth, innerHeight, devicePixelRatio]")
+            escala = min(ESCALA_MAXIMA, ANCHO_CAPTURA / w) if w else 1
+            if escala <= densidad:
+                pagina.screenshot(path=str(ruta))
+                return
+            cdp = self._sesion_cdp()
+            cdp.send("Emulation.setDeviceMetricsOverride",
+                     {"width": w, "height": h, "deviceScaleFactor": escala, "mobile": False})
+            try:
+                datos = cdp.send("Page.captureScreenshot", {"format": "png"})["data"]
+            finally:
+                cdp.send("Emulation.setDeviceMetricsOverride",
+                         {"width": w, "height": h, "deviceScaleFactor": densidad, "mobile": False})
+            ruta.write_bytes(base64.b64decode(datos))
+        except Exception as e:  # noqa: BLE001 — sin alta resolución, la captura normal sirve igual
+            log.info("Captura sin alta resolución: %s", e)
+            pagina.screenshot(path=str(ruta))
+
+    def _sesion_cdp(self):
+        if getattr(self, "_cdp", None) is None or self._cdp[0] is not self.pagina:
+            self._cdp = (self.pagina, self.contexto.new_cdp_session(self.pagina))
+        return self._cdp[1]
 
     def esperar_a_que_cierren(self) -> None:
         """Bloquea hasta que la persona cierre la ventana (todas las pestañas) o salga de Chrome.

@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 
 from bot import config, db, redaccion, reglas, textos
 from bot.freno import Alerta, Freno, Resultado
-from bot.pantallas import AvisoTikTok, InfoPerfil, Pantallas
+from bot.pantallas import AvisoTikTok, ChatSinConfirmar, InfoPerfil, Pantallas
 from bot.ritmo import _fecha, iso
 
 log = logging.getLogger("bot.ejecutor")
@@ -38,6 +38,8 @@ A_MANO = "dm_manual"
 PUBLICA_A_MANO = "publica_manual"  # botón «Comentar en público ahora» del Registro (27 nov)
 # Respuesta pública a punto de publicarse o publicada sin guardar aún (auditoría 29 nov #1). Solo dura un paso.
 PUBLICANDO = "resp_enviando"
+# Evento: no se pudo confirmar que el chat abierto era el de la persona; no se le escribió (30 nov).
+CHAT_SIN_CONFIRMAR = "chat_sin_confirmar"
 
 
 def id_tiktok(user_id: str | None) -> str | None:
@@ -232,6 +234,10 @@ class Ejecutor:
             return self._por_aviso(cid, aviso, ahora)
         except (textos.SinTextos, textos.SinLanding) as e:
             return Paso(False, problema=str(e), comentario_id=cid)
+        except ChatSinConfirmar as e:
+            if getattr(e, "sin_enviar", False):
+                return self._chat_sin_confirmar(c, e, ahora)
+            return self._por_error(cid, e, ahora)  # tras pulsar enviar: lo resuelve la recuperación, como siempre
         except Exception as e:  # noqa: BLE001 — cualquier fallo técnico
             return self._por_error(cid, e, ahora)
 
@@ -357,6 +363,22 @@ class Ejecutor:
                 reglas.marcar_contactado(self.conn, c["user_id"], NO_ENTREGADO, ahora, c["reel_id"])
                 self._estado(c["id"], self._tras_cerrado(c), ahora, intentos=0,
                              ultimo_error="privados en pausa (TikTok no los dejaba pasar): se le invita en público a escribir")
+        return Paso(True, comentario_id=c["id"])
+
+    def _chat_sin_confirmar(self, c: sqlite3.Row, error: ChatSinConfirmar, ahora: datetime) -> Paso:
+        """30 nov (primeros errores con el cliente): no se pudo confirmar que el chat abierto fuera el suyo y no se
+        escribió nada. Reintentarlo fallaba igual y cada fallo sumaba al freno (5 seguidos = pausa de 30 min; la 3.ª
+        pausa en un día para el bot). Ahora se la trata como a quien tiene los privados cerrados (D47): se le contesta
+        en público y, si escribe, recibe el enlace en esa conversación. No cuenta como error ni como privado que no
+        llegó; queda en el registro con su captura y, si pasa a menudo, se avisa a soporte (alertas)."""
+        with db.junto(self.conn):
+            reglas.marcar_contactado(self.conn, c["user_id"], NO_ENTREGADO, ahora, c["reel_id"])
+            self._estado(c["id"], self._tras_cerrado(c), ahora, intentos=0,
+                         ultimo_error="No se pudo confirmar su chat (no se le escribió): se le invita en público a escribir")
+            self.conn.execute("INSERT INTO eventos (tipo, detalle, captura, creado_en) VALUES (?, ?, ?, ?)",
+                              (CHAT_SIN_CONFIRMAR, f"{c['id']}: {error.detalle}"[:500], error.captura, iso(ahora)))
+        log.warning("@%s: %s. Se le contestará en público", c["usuario"], error.detalle)
+        self.ritmo.hecho("perfil", ahora)  # se abrieron su perfil y su chat: pausa antes del siguiente
         return Paso(True, comentario_id=c["id"])
 
     def _apuntar_si_sigue(self, c: sqlite3.Row, perfil: InfoPerfil, ahora: datetime) -> None:
@@ -681,6 +703,13 @@ class Ejecutor:
                     self._envio_estado(e["id"], "pendiente", ahora, intentos=intentos, listo_desde=iso(listo),
                                        ultimo_error=detalle[:500])
             # si falló tras pulsar enviar, se queda en «enviando» y la próxima vuelta lo deja en dudoso
+            if isinstance(error, ChatSinConfirmar) and getattr(error, "sin_enviar", False):
+                # 30 nov: no se escribió nada. Se reintenta como siempre, pero no cuenta para el freno.
+                with self.conn:
+                    self.conn.execute("INSERT INTO eventos (tipo, detalle, captura, creado_en) VALUES (?, ?, ?, ?)",
+                                      (CHAT_SIN_CONFIRMAR, f"envío {e['id']}: {detalle}"[:500], error.captura,
+                                       iso(ahora)))
+                return Paso(True)
             freno = self.freno.error_tecnico(f"envío {e['id']}: {detalle}", getattr(error, "captura", None), ahora)
             return Paso(True, freno=freno)
 

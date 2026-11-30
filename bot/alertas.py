@@ -88,6 +88,17 @@ def _entrar(srv: smtplib.SMTP, usuario: str, clave: str) -> None:
         srv.login(usuario, clave)
 
 
+def adjunto_para_correo(adjunto: str | None) -> str | None:
+    """30 nov: la captura del panel va nítida; si hay copia «-correo» (chats con nombres y mensajes borrosos,
+    auditoría 29 nov #13), el correo adjunta esa."""
+    if not adjunto:
+        return adjunto
+    from bot.navegador import copia_para_correo
+
+    copia = copia_para_correo(Path(adjunto))
+    return str(copia) if copia.is_file() else adjunto
+
+
 def enviar_con(datos: dict, asunto: str, cuerpo: str, destinatarios: list[str], adjunto: str | None = None) -> None:
     """Envía con esos datos SMTP. Lanza la excepción de smtplib/red si falla."""
     host, usuario, clave = datos["SMTP_HOST"], datos["SMTP_USUARIO"], datos["SMTP_CONTRASENA"]
@@ -96,6 +107,7 @@ def enviar_con(datos: dict, asunto: str, cuerpo: str, destinatarios: list[str], 
     msg["Subject"], msg["To"] = asunto, ", ".join(destinatarios)
     msg["From"] = remitente if "<" in remitente else formataddr((redaccion.REMITENTE, remitente))
     msg.set_content(cuerpo)
+    adjunto = adjunto_para_correo(adjunto)
     if adjunto and Path(adjunto).is_file():
         tipo = (mimetypes.guess_type(adjunto)[0] or "application/octet-stream").split("/")
         msg.add_attachment(Path(adjunto).read_bytes(), maintype=tipo[0], subtype=tipo[1], filename=Path(adjunto).name)
@@ -433,6 +445,30 @@ def revisar_fallos_repetidos(conn: sqlite3.Connection, ahora: datetime) -> bool:
     return enviado
 
 
+VECES_SIN_CONFIRMAR = 5  # chats sin confirmar en 24 h para avisar a soporte (30 nov)
+
+
+def revisar_chats_sin_confirmar(conn: sqlite3.Connection, ahora: datetime) -> bool:
+    """30 nov: cuando no se puede confirmar el chat de alguien, el bot ya no para (se le contesta en público). Para que
+    no pase en silencio, si ocurre a menudo se avisa a soporte una vez al día, con la última captura."""
+    filas = conn.execute("SELECT detalle, captura FROM eventos WHERE tipo = 'chat_sin_confirmar' AND creado_en > ? "
+                         "ORDER BY id", (iso(ahora - VENTANA_REPETIDOS),)).fetchall()
+    if len(filas) < VECES_SIN_CONFIRMAR:
+        return False
+    captura = next((f["captura"] for f in reversed(filas) if f["captura"]), None)
+    return _enviar_registrado(
+        conn, "chats_sin_confirmar", "alerta_email",
+        redaccion.asunto(redaccion.REVISAR,
+                         f"{len(filas)} personas hoy sin privado: el bot no pudo confirmar su chat · avisa a soporte"),
+        f"En las últimas 24 horas, con {len(filas)} personas el bot abrió el chat pero no pudo confirmar que fuera el "
+        "suyo, así que no les escribió (es mejor eso que escribir a otra persona). A cada una se le contestó en público "
+        "invitándola a escribir; si escribe, recibe el enlace.\n\n"
+        "El bot sigue trabajando con normalidad. Qué tienes que hacer: reenvía este correo a soporte."
+        + ("\n\nVa adjunta una captura de la última vez." if captura else "")
+        + redaccion.tecnico((filas[-1]["detalle"] or "")[:600]),
+        ahora, adjunto=captura, no_antes_de=VENTANA_REPETIDOS)
+
+
 def revisar_cuelgues(conn: sqlite3.Connection, ahora: datetime) -> bool:
     """D68 (mejora 2): el vigilante reinicia solo al bot cuando se cuelga. Uno suelto no se avisa (ya se arregló
     solo); varios en un día quieren decir que algo no va bien."""
@@ -453,7 +489,7 @@ def revisar_cuelgues(conn: sqlite3.Connection, ahora: datetime) -> bool:
 def vigilar_una_vez(conn: sqlite3.Connection, ahora: datetime) -> None:
     """Lo que el proceso del panel revisa cada minuto (si el bot se cae, el panel sigue avisando)."""
     for revisar in (reintentar_pendientes, revisar_latido, revisar_cola, revisar_resumen, revisar_fallos_repetidos,
-                    revisar_cuelgues):
+                    revisar_cuelgues, revisar_chats_sin_confirmar):
         try:
             revisar(conn, ahora)
         except Exception:  # noqa: BLE001 — el vigilante no debe morir nunca

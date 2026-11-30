@@ -70,6 +70,12 @@ class ErrorPantalla(Exception):
         self.detalle, self.captura = detalle, captura
 
 
+class ChatSinConfirmar(ErrorPantalla):
+    """30 nov (primeros días con el cliente): se abrió un chat pero no se pudo confirmar que fuera el de esa persona,
+    así que no se escribió nada. Repetirlo da lo mismo cada vez (es cómo TikTok enseña ESE chat), así que el ejecutor
+    no lo reintenta ni lo cuenta para el freno: se le contesta en público, como a quien tiene los privados cerrados."""
+
+
 class Pantallas(Protocol):
     acepto_solicitud: bool  # el último enviar_dm aceptó una solicitud de mensajes para poder escribir
 

@@ -52,6 +52,7 @@ EVENTOS: dict[str, tuple[str, str]] = {
     "pausa_privados": ("Pausa de mensajes privados", "aviso"),
     "privado_rechazado": ("TikTok rechazó un privado (7195)", "aviso"),
     "privado_no_llego": ("Un privado no llegó", "aviso"),
+    "chat_sin_confirmar": ("No se pudo confirmar el chat: se le invitó en público", "aviso"),
     "sin_internet": ("Sin internet", "aviso"),
     "falta_texto": ("Falta un texto", "aviso"),
     "pausa_privados_fin": ("Los privados vuelven a llegar", "info"),
@@ -71,7 +72,8 @@ EVENTOS: dict[str, tuple[str, str]] = {
     "bandeja_empresa": ("Cuenta de empresa: no se puede leer la bandeja o los seguidores", "aviso"),
 }
 TIKTOK = ("captcha", "sesion_cerrada", "cuenta_empresa", "cuenta_empresa_detectada", "bandeja_empresa", "aviso_chat",
-          "aviso_desconocido", "aviso_tiktok", "freno", "pausa_privados", "pausa_privados_fin", "privado_rechazado", "privado_no_llego", "reanudar")
+          "aviso_desconocido", "aviso_tiktok", "freno", "pausa_privados", "pausa_privados_fin", "privado_rechazado", "privado_no_llego", "chat_sin_confirmar",
+          "reanudar")
 ERRORES = tuple(t for t, (_, n) in EVENTOS.items() if n in ("error", "critico"))
 # Acciones del panel que son un aviso (alguien que no debía, o una contraseña mal).
 _PANEL_AVISO = re.compile(r"^(Sin permiso|Contraseña incorrecta)")
