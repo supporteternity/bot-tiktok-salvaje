@@ -102,6 +102,22 @@ def test_contacto_provisional_pasa_al_id_estable_sin_perder_que_fue_atendido(con
     assert {f[0] for f in conn.execute("SELECT user_id FROM comentarios")} == {"id0"}
 
 
+@pytest.mark.parametrize("usuario_leido", ["user0", "User0"])
+def test_sin_uid_se_usa_la_ficha_que_ya_existe_con_ese_usuario(conn, usuario_leido):
+    """Auditoría 29 nov #8: Studio no trajo el `uid` y la persona ya está guardada con su ID real (se unió al escribirle).
+    Antes se creaba otra ficha «u:user0» sin «atendida»: con pausa de privados se le contestaba «escríbenos» aunque ya
+    tenía el enlace. Ahora el comentario va a la ficha que ya existe (el @usuario sin mayúsculas)."""
+    detector.guardar(conn, leer(api_reel(1)), AHORA)
+    conn.execute("UPDATE contactos SET contactado = 1, resultado = 'dm_enviado', etapa = 'B' WHERE user_id = 'id0'")
+    sin_id = api_reel(1)
+    sin_id["comments"][0]["cid"] = "c8"
+    del sin_id["comments"][0]["user"]["uid"]
+    sin_id["comments"][0]["user"]["unique_id"] = usuario_leido
+    detector.guardar(conn, leer(sin_id), AHORA)
+    assert [tuple(f) for f in conn.execute("SELECT user_id, contactado FROM contactos")] == [("id0", 1)]
+    assert conn.execute("SELECT user_id FROM comentarios WHERE id = 'c8'").fetchone()[0] == "id0"
+
+
 def test_lead_de_la_bandeja_que_luego_comenta_conserva_etapa_numero_y_conversacion(conn):
     """Auditoría 26 nov: la bandeja crea a la persona como 'u:usuario'. Si dio su número (etapa C, la atiende el
     equipo) y después comenta, al pasar al ID estable no puede volver a la etapa A sin número: el bot le mandaría

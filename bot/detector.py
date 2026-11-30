@@ -38,6 +38,12 @@ def _contacto(conn: sqlite3.Connection, c: ComentarioLeido) -> str:
     Si ya estaba como 'u:usuario' y ahora llega su ID, se pasa al ID conservando todo lo suyo (reglas.unir_contactos)."""
     provisional = f"u:{c.usuario}"
     if not c.user_id:
+        # Auditoría 29 nov #8: si la persona ya está guardada con su ID real (se unió al escribirle), su comentario va
+        # a esa ficha. Antes se creaba otra «u:usuario» sin «atendida» y se la trataba como nueva.
+        ya = conn.execute("SELECT user_id FROM contactos WHERE usuario = ? COLLATE NOCASE "
+                          "ORDER BY user_id LIKE 'u:%', rowid DESC LIMIT 1", (c.usuario,)).fetchone()
+        if ya:
+            return ya[0]
         conn.execute("INSERT OR IGNORE INTO contactos (user_id, usuario, nombre) VALUES (?, ?, ?)",
                      (provisional, c.usuario, c.nombre))
         return provisional
