@@ -296,3 +296,27 @@ def test_el_readme_explica_el_aviso_a_soporte_en_administracion():
     assert "Aviso a soporte por internet" in seccion
     for palabra in ("código de alta", "clave de soporte", "teléfonos", "contraseñas", "apagar"):
         assert palabra in seccion
+
+
+def test_el_codigo_de_alta_no_queda_en_la_auditoria(conn, central, dueno):
+    """Integración 29 nov: el código de alta se guardaba entero en la auditoría (y llegaba al central). Si el intento
+    fallaba, el código seguía valiendo y quedaba a la vista."""
+    dueno.post("/admin/central/conectar", data={"url": central.url, "codigo": "ALTA-SECRETO-1234",
+                                                "clave_soporte": "mala"})
+    dueno.post("/admin/central/conectar", data={"url": central.url, "codigo": "ALTA-SECRETO-1234",
+                                                "clave_soporte": "soporte123"})
+    todo = json.dumps([dict(f) for f in conn.execute("SELECT * FROM auditoria")], ensure_ascii=False)
+    assert "ALTA-SECRETO" not in todo
+
+
+def test_la_tarjeta_de_soporte_se_lee_en_modo_claro_y_ensena_los_rechazos(conn, central, dueno):
+    """Integración 29 nov: la tarjeta reutilizaba `.quitar-freno` (texto claro, pensado para el bloque oscuro de Inicio)
+    y en modo claro casi no se leía. Y `estado()` ya da `ultimo_rechazo`, pero no se veía."""
+    from pathlib import Path
+
+    dueno.post("/admin/central/conectar", data={"url": central.url, "codigo": "C-1", "clave_soporte": "soporte123"})
+    telemetria._guardar(conn, {"ultimo_rechazo": f"{iso(AHORA)} 3"})
+    html = dueno.get("/admin?ver=salud").text
+    assert 'class="quitar-freno en-tarjeta"' in html and "Rechazados por el servidor" in html
+    css = (Path(__file__).resolve().parents[1] / "panel" / "estaticos" / "estilo.css").read_text(encoding="utf-8")
+    assert ".quitar-freno.en-tarjeta" in css

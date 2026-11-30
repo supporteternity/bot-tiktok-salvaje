@@ -428,6 +428,9 @@ form.con-cambios .barra-guardar .estado-cambios::before { content: ""; width: 9p
                      border-radius: 16px; background: var(--marfil); color: #1A1512; }
 .quitar-freno form .ayuda { color: #5B4A44; margin: 0; }
 .quitar-freno form button { justify-self: start; }
+/* La misma pieza dentro de una tarjeta normal (Administración › Salud): con el color de texto de la tarjeta. */
+.quitar-freno.en-tarjeta { color: inherit; }
+.quitar-freno.en-tarjeta form { border: 1px solid var(--borde, rgb(0 0 0 / .12)); }
 @media (max-width: 519px) { .estado { padding: var(--e5); border-radius: 24px; } .estado-pie form, .estado-pie button { width: 100%; } }
 
 /* Movimiento con significado: pulso = trabajando, respiración = descansando, llamada = te necesita. */

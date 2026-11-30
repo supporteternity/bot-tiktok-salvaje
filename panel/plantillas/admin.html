@@ -147,9 +147,10 @@
     <div><dt>Último envío bueno</dt><dd>{{ ce.ultimo_ok | local if ce.ultimo_ok else '—' }}</dd></div>
     <div class="{{ 'mal' if ce.pendientes > 500 }}"><dt>Pendientes de enviar</dt><dd>{{ ce.pendientes }}</dd></div>
     {% if ce.ultimo_error %}<div class="mal"><dt>Último fallo</dt><dd>{{ ce.ultimo_error }}</dd></div>{% endif %}
+    {% if ce.ultimo_rechazo %}{% set r = ce.ultimo_rechazo.split(' ') %}<div><dt>Rechazados por el servidor</dt><dd>{{ r[1] if r | length > 1 else '' }} el {{ r[0] | local }} (datos que el servidor no aceptó; el resto sí llegó)</dd></div>{% endif %}
     {% endif %}
   </dl>
-  <details class="quitar-freno"{% if central_error or central_hecho == 'clave' %} open{% endif %} style="margin-top: 12px">
+  <details class="quitar-freno en-tarjeta"{% if central_error or central_hecho == 'clave' %} open{% endif %} style="margin-top: 12px">
     <summary>{{ c.icono('candado') }}<span>{{ 'Cambiar la conexión (solo soporte)' if ce.conectada else 'Conectar con soporte (solo soporte)' }}</span></summary>
     <form method="post" action="/admin/central/conectar" class="campo">
       <label for="central-url">Dirección del servidor de soporte</label>
