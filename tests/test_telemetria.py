@@ -16,10 +16,11 @@ from panel import auditoria, telemetria
 
 
 class Central:
-    """Servidor central falso: `respuesta` decide el código; `recibido` guarda (ruta, cabeceras, cuerpo)."""
+    """Servidor central falso: `respuesta` decide el código; `rechazados`, cuántos eventos dice no aceptar (en un 200);
+    `recibido` guarda (ruta, cabeceras, cuerpo)."""
 
     def __init__(self):
-        self.recibido, self.respuesta = [], 200
+        self.recibido, self.respuesta, self.rechazados = [], 200, 0
         central = self
 
         class Manejador(BaseHTTPRequestHandler):
@@ -31,7 +32,9 @@ class Central:
                     datos = {"clave": "clave-secreta-de-la-instalacion"} if codigo == 200 else {"error": "código usado"}
                 else:
                     eventos = cuerpo.get("eventos", [])
-                    datos = {"recibidos": len(eventos), "repetidos": 0}
+                    datos = {"recibidos": len(eventos) - central.rechazados, "repetidos": 0}
+                    if central.rechazados:
+                        datos["rechazados"] = central.rechazados
                 salida = json.dumps(datos).encode()
                 self.send_response(codigo)
                 self.send_header("Content-Type", "application/json")
@@ -263,3 +266,22 @@ def test_la_pausa_de_privados_lleva_el_numero_de_aviso_en_datos(conn, conectada)
     con_numero, sin_numero = [e for e in conectada.eventos() if e["tipo"] == "pausa_privados"]
     assert con_numero["datos"]["aviso"] == 3
     assert "aviso" not in sin_numero["datos"]
+
+
+def test_eventos_rechazados_por_el_servidor_se_apuntan_sin_parar_el_envio(conn, conectada):
+    """Un 200 con `rechazados` sigue siendo un envío bueno (el cursor avanza); el rechazo queda a la vista en Salud y
+    no se borra con el siguiente envío limpio: es información, no un error."""
+    with conn:
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('error', 'uno', ?)", (iso(AHORA),))
+    conectada.rechazados = 2
+    r = telemetria.enviar_si_toca(conn, AHORA)
+    assert r["ok"] is True
+    e = telemetria.estado(conn)
+    assert e["ultimo_error"] is None and e["pendientes"] == 0 and e["ultimo_ok"] == iso(AHORA)
+    assert e["ultimo_rechazo"] == f"{iso(AHORA)} 2"
+    conectada.rechazados = 0
+    with conn:
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('error', 'dos', ?)", (iso(AHORA),))
+    telemetria.enviar_si_toca(conn, AHORA + timedelta(minutes=1))
+    assert [x["detalle"] for x in conectada.eventos() if x["origen"] == "bot"] == ["uno", "dos"]
+    assert telemetria.estado(conn)["ultimo_rechazo"] == f"{iso(AHORA)} 2"

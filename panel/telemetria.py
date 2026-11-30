@@ -80,7 +80,7 @@ def estado(conn: sqlite3.Connection) -> dict:
     return {"conectada": datos is not None, "activa": bool(config.leer(conn, "telemetria")),
             "url": datos[0] if datos else None, "instalacion": datos[2] if datos else None,
             "ultimo_ok": _leer(conn, "ultimo_ok"), "ultimo_error": _leer(conn, "ultimo_error"),
-            "pendientes": pendientes}
+            "ultimo_rechazo": _leer(conn, "ultimo_rechazo"), "pendientes": pendientes}
 
 
 # ---------------------------------------------------------------- HTTP
@@ -256,6 +256,15 @@ def enviar_si_toca(conn: sqlite3.Connection, ahora: datetime) -> dict | None:
         log.warning("No se pudo informar al servidor de soporte: %s", e)
         return {"ok": False, "error": str(e)}
     nuevos: dict[str, str | None] = {"ultimo_ok": iso(ahora), "ultimo_error": None}
+    # El servidor puede no aceptar algunos eventos del lote (`rechazados`): el envío sigue siendo bueno y el cursor
+    # avanza (reenviarlos daría lo mismo). Se apunta «fecha n» para verlo en Salud; un envío limpio no lo borra.
+    try:
+        rechazados = int(respuesta.get("rechazados") or 0) if isinstance(respuesta, dict) else 0
+    except (TypeError, ValueError):
+        rechazados = 0
+    if rechazados > 0:
+        nuevos["ultimo_rechazo"] = f"{iso(ahora)} {rechazados}"
+        log.warning("El servidor de soporte no aceptó %s eventos del lote", rechazados)
     for e in lote:
         if e["origen"] == "bot":
             nuevos["eventos"] = str(max(int(nuevos.get("eventos") or 0), e["id_local"]))
