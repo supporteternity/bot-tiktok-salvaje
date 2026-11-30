@@ -115,6 +115,59 @@ def carpeta_datos(crear: bool = False) -> Path:
 # ---------------------------------------------------------------- validación
 
 
+# Auditoría 29 nov #17: el enlace de los leads solo puede ser https:// a una dirección de internet. Los tests con un
+# servidor de prueba en 127.0.0.1 lo apagan.
+WEBHOOK_SOLO_PUBLICO = True
+
+
+def _ip(texto: str):
+    """La dirección IP que es `texto` (también formas como «2130706433» o «0x7f.1»), o None si es un nombre."""
+    import ipaddress
+    import socket
+
+    try:
+        return ipaddress.ip_address(texto.strip("[]"))
+    except ValueError:
+        pass
+    try:
+        return ipaddress.IPv4Address(socket.inet_aton(texto))
+    except (OSError, ValueError):
+        return None
+
+
+def motivo_webhook(url: str, resolver: bool = False) -> str | None:
+    """Por qué no vale `url` para mandar los leads (None si vale). Con `resolver`, además mira a qué direcciones apunta
+    el nombre (justo antes de enviar: puede cambiar después de guardarlo)."""
+    from urllib.parse import urlsplit
+
+    if not WEBHOOK_SOLO_PUBLICO:
+        return None if url.startswith(("https://", "http://")) else (
+            "el enlace para mandar los leads tiene que empezar por https://")
+    try:
+        partes = urlsplit(url)
+        host = partes.hostname
+    except ValueError:
+        host = None
+    if partes.scheme != "https" or not host:
+        return "el enlace para mandar los leads tiene que empezar por https:// (los teléfonos no pueden viajar sin cifrar)"
+    interna = ("el enlace para mandar los leads apunta a una dirección interna de la computadora o de la red: "
+               "pon el enlace de internet de tu sistema (GoHighLevel…)")
+    if host.lower() == "localhost" or host.lower().endswith((".localhost", ".local")):
+        return interna
+    ip = _ip(host)
+    direcciones = [ip] if ip else []
+    if ip is None and resolver:
+        import socket
+
+        try:
+            direcciones = [_ip(d[4][0]) for d in socket.getaddrinfo(host, partes.port or 443, proto=socket.IPPROTO_TCP)]
+        except OSError:
+            return None  # sin internet o nombre que no existe: el envío dirá «no se pudo conectar»
+    if any(d is None or not d.is_global for d in direcciones):
+        return interna
+    return None
+
+
 def validar(clave: str, valor: Any) -> Any:
     if clave not in DEFAULTS:
         raise ErrorConfig(f"Clave de configuración desconocida: {clave!r}")
@@ -133,8 +186,8 @@ def validar(clave: str, valor: Any) -> Any:
         raise ErrorConfig(f"'modo_publica' debe ser uno de {MODOS_PUBLICA}, llegó {valor!r}")
     if clave == "orden_cola" and valor not in ORDENES_COLA:
         raise ErrorConfig(f"'orden_cola' debe ser uno de {ORDENES_COLA}, llegó {valor!r}")
-    if clave == "webhook_leads" and valor and not valor.startswith(("https://", "http://")):
-        raise ErrorConfig("el enlace para mandar los leads tiene que empezar por https://")
+    if clave == "webhook_leads" and valor and (motivo := motivo_webhook(valor)):
+        raise ErrorConfig(motivo)
     if clave == "enlace_youtube" and valor and not valor.startswith(("https://", "http://")):
         raise ErrorConfig("el enlace de YouTube tiene que empezar por https://")
     if clave == "nivel_ritmo" and not 1 <= valor <= 6:

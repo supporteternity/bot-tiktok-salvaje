@@ -330,8 +330,9 @@ def test_nuevos_de_la_persona():
 # ---------------------------------------------------------------- leads (D38) y seguimiento (D39)
 
 
-def test_lead_a_gohighlevel_por_webhook(todo):
+def test_lead_a_gohighlevel_por_webhook(todo, monkeypatch):
     conn, p, r, ej, _ = todo
+    monkeypatch.setattr(config, "WEBHOOK_SOLO_PUBLICO", False)  # servidor de prueba en 127.0.0.1
     recibido = []
 
     class Manejador(BaseHTTPRequestHandler):
@@ -354,8 +355,9 @@ def test_lead_a_gohighlevel_por_webhook(todo):
     assert conn.execute("SELECT webhook_en FROM leads").fetchone()[0]
 
 
-def test_lead_sin_conexion_se_reintenta(todo):
+def test_lead_sin_conexion_se_reintenta(todo, monkeypatch):
     conn, p, r, ej, _ = todo
+    monkeypatch.setattr(config, "WEBHOOK_SOLO_PUBLICO", False)  # servidor de prueba en 127.0.0.1
     config.guardar(conn, "webhook_leads", "http://127.0.0.1:9/no-hay-nadie")
     meter_comentario(conn, "c1", "ana")
     leads.registrar(conn, "u:ana", "8015551234", AHORA)
@@ -373,10 +375,42 @@ def test_lead_sin_conexion_se_reintenta(todo):
         leads._webhook = original
 
 
-def test_webhook_que_redirige_no_da_el_lead_por_entregado(todo):
+@pytest.mark.parametrize("url", ["http://services.leadconnectorhq.com/hooks/x", "https://127.0.0.1/hook",
+                                 "https://169.254.169.254/latest", "https://2130706433/hook", "https://[::1]/hook",
+                                 "https://192.168.1.10/hook", "https://10.0.0.5/hook", "https://localhost/hook",
+                                 "https://0x7f.1/hook"])
+def test_el_webhook_tiene_que_ser_https_y_no_una_direccion_interna(url):
+    """Auditoría 29 nov #17: se aceptaba http:// (los teléfonos viajaban sin cifrar) y direcciones internas del
+    ordenador o de la red (SSRF). Ahora solo https:// a una dirección de internet."""
+    with pytest.raises(config.ErrorConfig):
+        config.validar("webhook_leads", url)
+
+
+def test_un_webhook_normal_se_sigue_aceptando():
+    assert config.validar("webhook_leads", "https://services.leadconnectorhq.com/hooks/LOC/webhook-trigger/x")
+    assert config.validar("webhook_leads", "") == ""
+
+
+def test_al_enviar_no_se_manda_el_lead_a_un_nombre_que_apunta_a_una_direccion_interna(todo, monkeypatch):
+    """El nombre puede apuntar a una dirección interna (o cambiar después de guardarlo): se mira justo antes de enviar."""
+    import socket
+
+    conn, p, r, ej, _ = todo
+    config.guardar(conn, "webhook_leads", "https://hooks.ejemplo.com/x")
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(socket.AF_INET, 1, 6, "", ("127.0.0.1", 443))])
+    abiertos = []
+    monkeypatch.setattr(leads, "_ABRIR", lambda *a, **k: abiertos.append(a))
+    meter_comentario(conn, "c1", "ana")
+    leads.registrar(conn, "u:ana", "8015551234", AHORA)
+    fila = conn.execute("SELECT webhook_en, webhook_error FROM leads").fetchone()
+    assert abiertos == [] and fila[0] is None and "interna" in fila[1]
+
+
+def test_webhook_que_redirige_no_da_el_lead_por_entregado(todo, monkeypatch):
     """Auditoría 26 nov: ante una redirección (p. ej. http → https), urllib repetía la petición como GET y SIN el
     lead; el destino contestaba 200 y el lead quedaba como entregado sin haber llegado a GoHighLevel."""
     conn, p, r, ej, _ = todo
+    monkeypatch.setattr(config, "WEBHOOK_SOLO_PUBLICO", False)  # servidor de prueba en 127.0.0.1
     peticiones = []
 
     class Manejador(BaseHTTPRequestHandler):

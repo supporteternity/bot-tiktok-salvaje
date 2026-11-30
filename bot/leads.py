@@ -138,6 +138,8 @@ _ABRIR = urllib.request.build_opener(_SinRedirecciones).open
 
 def _webhook(conn: sqlite3.Connection, lead_id: int, url: str) -> str | None:
     """POST con el JSON del lead. None si el sistema lo aceptó; si no, el motivo."""
+    if motivo := config.motivo_webhook(url, resolver=True):  # auditoría 29 nov #17
+        return motivo
     cuerpo = json.dumps(datos(conn, lead_id), ensure_ascii=False).encode()
     peticion = urllib.request.Request(url, data=cuerpo, method="POST",
                                       headers={"Content-Type": "application/json", "User-Agent": "bot-tiktok"})
