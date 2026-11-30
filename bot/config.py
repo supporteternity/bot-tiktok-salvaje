@@ -64,6 +64,9 @@ DEFAULTS: dict[str, Any] = {
     "emails_alerta": [],
     "niveles_altos_aceptados": False,
     "modo_prueba": True,
+    # A4 (29 nov): informar al servidor central de soporte. Solo hace algo si la instalación está conectada (código de
+    # alta en Administración › Salud). Interruptor solo para soporte.
+    "telemetria": True,
     # Auditoría 29 nov #9: el panel quitó el modo de prueba; el bot repone lo simulado al empezar su paso siguiente
     # (recoge también lo que estaba haciendo en simulado en ese momento).
     "reponer_pendiente": False,
@@ -295,7 +298,9 @@ def cargar_secretos() -> Secretos:
 
 
 CLAVES_SECRETAS = ("SMTP_HOST", "SMTP_PUERTO", "SMTP_USUARIO", "SMTP_CONTRASENA", "SMTP_REMITENTE", "PANEL_CONTRASENA",
-                   "SOPORTE_CLAVE", "PANEL_SESION")
+                   "SOPORTE_CLAVE", "PANEL_SESION", "CENTRAL_URL", "CENTRAL_CLAVE", "INSTALACION_ID")
+# CENTRAL_URL / CENTRAL_CLAVE / INSTALACION_ID (29 nov, PLAN-PANEL-ADMIN A4): servidor central de soporte, la clave que
+# dio al conectar esta instalación y el identificador de la instalación. Los pone el panel (Administración › Salud).
 # PANEL_CONTRASENA y SOPORTE_CLAVE: solo el resumen (pbkdf2), nunca la clave (auditoría 26 nov, hallazgo 19; una
 # PANEL_CONTRASENA antigua en claro se convierte al arrancar el panel). PANEL_SESION: clave al azar con la que el panel
 # firma la sesión del navegador; se cambia al pulsar «Salir», y así se cierran todas las sesiones abiertas.

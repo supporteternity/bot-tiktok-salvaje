@@ -59,6 +59,9 @@ ACCIONES: list[tuple[re.Pattern, str]] = [(re.compile(p), n) for p, n in (
     (r"^/usuarios/cerrar-sesiones$", "Cerrar todas las sesiones del panel"),
     (r"^/usuarios/(\d+)/baja$", "Dar de baja a un usuario"),
     (r"^/usuarios/(\d+)$", "Cambiar un usuario"),
+    (r"^/admin/central/conectar$", "Conectar con el servidor de soporte"),
+    (r"^/admin/central/desconectar$", "Desconectar del servidor de soporte"),
+    (r"^/admin/central/interruptor$", "Encender o apagar el aviso a soporte"),
     (r"^/admin/.+\.csv$", "Descargar el registro de Administración (CSV)"),
 )]
 # GET que también se apuntan: descargas con datos de personas.

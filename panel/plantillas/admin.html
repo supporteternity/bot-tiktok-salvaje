@@ -128,8 +128,52 @@
     <div><dt>Base de datos</dt><dd>{{ s.tam_db }}</dd></div>
     <div><dt>Logs · capturas</dt><dd>{{ s.tam_logs }} · {{ s.tam_capturas }}</dd></div>
     <div><dt>Carpeta de datos</dt><dd class="pequena">{{ s.carpeta_datos }}</dd></div>
-    <div><dt>Aviso a soporte por internet</dt><dd class="tenue">Todavía no (siguiente fase)</dd></div>
   </dl>
+</section>
+
+{% set ce = central %}
+<section class="tarjeta" aria-labelledby="t-central">
+  <h2 id="t-central">Aviso a soporte por internet</h2>
+  <p class="ayuda tenue">Si está conectada, esta instalación manda a soporte su estado cada 5 minutos, lo que hace el bot, lo que se hace en el panel y el resumen diario. Nunca manda mensajes, comentarios, teléfonos, contraseñas ni capturas, y los @ de quien comenta van como un código.</p>
+  {% if central_hecho == 'clave' %}<p class="texto-error" role="alert">{{ c.icono('alerta') }}<span>La clave de soporte no es correcta.</span></p>{% endif %}
+  {% if central_error %}<p class="texto-error" role="alert">{{ c.icono('alerta') }}<span>{{ central_error }}</span></p>{% endif %}
+  {% if central_hecho == 'conectada' %}<p class="texto-ok" role="status">{{ c.icono('check') }}<span>Conectada: ya informa a soporte.</span></p>{% endif %}
+  <dl class="salud" style="margin-top: 12px">
+    <div class="{{ 'mal' if ce.conectada and ce.ultimo_error }}"><dt>Estado</dt><dd>
+      {% if not ce.conectada %}No conectada{% elif not ce.activa %}Conectada · Apagado por soporte{% elif ce.ultimo_error %}Conectada · con fallos{% else %}Conectada{% endif %}</dd></div>
+    {% if ce.conectada %}
+    <div><dt>Servidor</dt><dd class="pequena">{{ ce.url }}</dd></div>
+    <div><dt>Esta instalación</dt><dd class="pequena">{{ ce.instalacion }}</dd></div>
+    <div><dt>Último envío bueno</dt><dd>{{ ce.ultimo_ok | local if ce.ultimo_ok else '—' }}</dd></div>
+    <div class="{{ 'mal' if ce.pendientes > 500 }}"><dt>Pendientes de enviar</dt><dd>{{ ce.pendientes }}</dd></div>
+    {% if ce.ultimo_error %}<div class="mal"><dt>Último fallo</dt><dd>{{ ce.ultimo_error }}</dd></div>{% endif %}
+    {% endif %}
+  </dl>
+  <details class="quitar-freno"{% if central_error or central_hecho == 'clave' %} open{% endif %} style="margin-top: 12px">
+    <summary>{{ c.icono('candado') }}<span>{{ 'Cambiar la conexión (solo soporte)' if ce.conectada else 'Conectar con soporte (solo soporte)' }}</span></summary>
+    <form method="post" action="/admin/central/conectar" class="campo">
+      <label for="central-url">Dirección del servidor de soporte</label>
+      <input id="central-url" name="url" type="url" required placeholder="https://soporte.ejemplo.com" value="{{ ce.url or '' }}" autocomplete="off">
+      <label for="central-codigo">Código de alta (de un solo uso)</label>
+      <input id="central-codigo" name="codigo" required autocomplete="off">
+      <label for="central-clave">Clave de soporte</label>
+      <input id="central-clave" name="clave_soporte" type="password" required autocomplete="off">
+      <button class="boton-claro" data-ocupado="Conectando…">{{ c.icono('check') }}<span>Conectar</span></button>
+    </form>
+    {% if ce.conectada %}
+    <form method="post" action="/admin/central/interruptor" class="campo" style="margin-top: 12px">
+      <input type="hidden" name="activar" value="{{ '0' if ce.activa else '1' }}">
+      <label for="central-clave-2">Clave de soporte</label>
+      <input id="central-clave-2" name="clave_soporte" type="password" required autocomplete="off">
+      <button class="boton-claro" data-ocupado="Guardando…">{{ c.icono('pausa' if ce.activa else 'play') }}<span>{{ 'Apagar el aviso a soporte' if ce.activa else 'Encender el aviso a soporte' }}</span></button>
+    </form>
+    <form method="post" action="/admin/central/desconectar" class="campo" style="margin-top: 12px" data-confirmar="¿Desconectar esta instalación del servidor de soporte? Para volver a conectarla hará falta un código de alta nuevo.">
+      <label for="central-clave-3">Clave de soporte</label>
+      <input id="central-clave-3" name="clave_soporte" type="password" required autocomplete="off">
+      <button class="boton-claro" data-ocupado="Desconectando…">{{ c.icono('apagar') }}<span>Desconectar</span></button>
+    </form>
+    {% endif %}
+  </details>
 </section>
 
 {% elif ver == 'accesos' %}

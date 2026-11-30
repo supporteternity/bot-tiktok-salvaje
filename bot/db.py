@@ -204,6 +204,13 @@ MIGRACIONES: list[str] = [
     );
     CREATE INDEX idx_auditoria_fecha ON auditoria(creado_en);
     """,
+    """
+    -- Aviso a soporte por internet (29 nov, PLAN-PANEL-ADMIN A4): hasta dónde se ha enviado y cómo fue el último envío.
+    CREATE TABLE telemetria (
+      clave           TEXT PRIMARY KEY,
+      valor           TEXT NOT NULL
+    );
+    """,
 ]
 VERSION_ESQUEMA = len(MIGRACIONES)
 

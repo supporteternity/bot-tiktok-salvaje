@@ -28,7 +28,7 @@ from fastapi.templating import Jinja2Templates
 import re
 
 from bot import alertas, config, db, reglas, ritmo, textos, cuenta, navegador, instalador, usuarios
-from panel import admin, auditoria
+from panel import admin, auditoria, telemetria
 from bot.freno import MODOS_PARADO, Freno
 from bot.ritmo import NIVELES, ZONA, _fecha, iso
 
@@ -1218,7 +1218,51 @@ def crear_app() -> FastAPI:
         elif ver == "accesos":
             datos.update(accesos=admin.accesos(conn, momento, max(f["dias"], 30)), lista=usuarios.todos(conn),
                          roles=usuarios.ROLES)
+        elif ver == "salud":
+            datos.update(central=telemetria.estado(conn), central_error=None, central_hecho=request.query_params.get("central"))
         return pagina(request, "admin.html", conn, **datos)
+
+    # ------------------------------------------------------------ servidor central de soporte (A4)
+
+    def _salud_con(request: Request, conn: sqlite3.Connection, codigo: int = 200, **extra) -> HTMLResponse:
+        momento = ahora()
+        datos = {"ver": "salud", "pestanas": admin.PESTANAS, "f": _filtros(request), "niveles": admin.NIVELES,
+                 "tono_nivel": admin.TONO_NIVEL, "salud": admin.salud(conn, momento), "nombres_rol": usuarios.ROLES,
+                 "central": telemetria.estado(conn), "central_error": None, "central_hecho": None, **extra}
+        return pagina(request, "admin.html", conn, codigo=codigo, **datos)
+
+    @app.post("/admin/central/conectar", response_class=HTMLResponse)
+    def central_conectar(request: Request, url: str = Form(""), codigo: str = Form(""), clave_soporte: str = Form(""),
+                         conn=Depends(conexion)):
+        """Solo soporte (pide su clave): da de alta esta instalación en el servidor central con un código de un solo
+        uso. Desde entonces el panel le manda los eventos, la auditoría, un latido y el resumen diario."""
+        solo_admin(request)
+        if not config.clave_soporte_correcta(clave_soporte):
+            return RedirectResponse("/admin?ver=salud&central=clave", status_code=303)
+        try:
+            telemetria.conectar(conn, url, codigo, ahora())
+        except telemetria.ErrorCentral as e:
+            return _salud_con(request, conn, codigo=400, central_error=str(e))
+        telemetria.enviar_si_toca(conn, ahora())  # el primer latido ya, para verla en el panel central
+        return _salud_con(request, conn, central_hecho="conectada")
+
+    @app.post("/admin/central/desconectar")
+    def central_desconectar(request: Request, clave_soporte: str = Form(""), conn=Depends(conexion)):
+        solo_admin(request)
+        if not config.clave_soporte_correcta(clave_soporte):
+            return RedirectResponse("/admin?ver=salud&central=clave", status_code=303)
+        telemetria.desconectar(conn)
+        return RedirectResponse("/admin?ver=salud&central=desconectada", status_code=303)
+
+    @app.post("/admin/central/interruptor")
+    def central_interruptor(request: Request, activar: str = Form("1"), clave_soporte: str = Form(""),
+                            conn=Depends(conexion)):
+        solo_admin(request)
+        if not config.clave_soporte_correcta(clave_soporte):
+            return RedirectResponse("/admin?ver=salud&central=clave", status_code=303)
+        config.guardar(conn, "telemetria", activar == "1")
+        return RedirectResponse("/admin?ver=salud&central=" + ("encendido" if activar == "1" else "apagado"),
+                                status_code=303)
 
     @app.get("/admin/linea.csv")
     def admin_csv(request: Request, conn=Depends(conexion)):
@@ -1234,6 +1278,14 @@ def crear_app() -> FastAPI:
                         headers={"Content-Disposition": 'attachment; filename="administracion.csv"'})
 
     return app
+
+
+def _informar_a_soporte(conn) -> None:
+    """A4: lo nuevo, al servidor central (si la instalación está conectada). Nunca para el vigilante."""
+    try:
+        telemetria.enviar_si_toca(conn, ahora())
+    except Exception:  # noqa: BLE001
+        log.exception("Fallo al informar al servidor de soporte")
 
 
 def _revisar_servicio_bot(conn, vigia) -> None:
@@ -1262,6 +1314,7 @@ def _vigilante() -> None:
                 try:
                     alertas.vigilar_una_vez(conn, ahora())
                     _revisar_servicio_bot(conn, vigia)
+                    _informar_a_soporte(conn)
                 finally:
                     conn.close()
             except Exception:  # noqa: BLE001 — p. ej. «database is locked» o disco lleno: se reintenta en 1 min

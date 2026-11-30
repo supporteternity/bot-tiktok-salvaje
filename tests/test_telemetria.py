@@ -1,0 +1,253 @@
+"""A4 (PLAN-PANEL-ADMIN, 29 nov): cada instalación informa al servidor central de soporte. Aquí el servidor central es
+un servidor HTTP local que apunta lo que recibe (contrato de la API v1 del plan)."""
+
+import json
+import threading
+import uuid
+from datetime import timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from bot import config
+from bot.ritmo import iso
+from conftest import AHORA, meter_comentario
+from panel import auditoria, telemetria
+
+
+class Central:
+    """Servidor central falso: `respuesta` decide el código; `recibido` guarda (ruta, cabeceras, cuerpo)."""
+
+    def __init__(self):
+        self.recibido, self.respuesta = [], 200
+        central = self
+
+        class Manejador(BaseHTTPRequestHandler):
+            def do_POST(self):
+                cuerpo = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                central.recibido.append((self.path, dict(self.headers), cuerpo))
+                codigo = central.respuesta
+                if self.path.endswith("/registro"):
+                    datos = {"clave": "clave-secreta-de-la-instalacion"} if codigo == 200 else {"error": "código usado"}
+                else:
+                    eventos = cuerpo.get("eventos", [])
+                    datos = {"recibidos": len(eventos), "repetidos": 0}
+                salida = json.dumps(datos).encode()
+                self.send_response(codigo)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(salida)))
+                self.end_headers()
+                self.wfile.write(salida)
+
+            def log_message(self, *a):
+                pass
+
+        self.srv = HTTPServer(("127.0.0.1", 0), Manejador)
+        self.url = f"http://127.0.0.1:{self.srv.server_port}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def lotes(self):
+        return [c for r, _, c in self.recibido if r == "/api/v1/eventos"]
+
+    def eventos(self):
+        return [e for lote in self.lotes() for e in lote["eventos"]]
+
+
+@pytest.fixture
+def central():
+    c = Central()
+    yield c
+    c.srv.shutdown()
+    c.srv.server_close()
+
+
+@pytest.fixture
+def conectada(conn, central):
+    config.guardar_secretos({"SOPORTE_CLAVE": config.resumen_clave("soporte123")})
+    telemetria.conectar(conn, central.url, "CODIGO-1", AHORA)
+    central.recibido.clear()
+    return central
+
+
+def test_sin_conectar_no_se_envia_nada(conn, central):
+    with conn:
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('error', 'x', ?)", (iso(AHORA),))
+    assert telemetria.enviar_si_toca(conn, AHORA) is None
+    assert central.recibido == []
+    assert telemetria.estado(conn)["conectada"] is False
+
+
+def test_conectar_da_de_alta_la_instalacion_y_guarda_la_clave_en_el_env(conn, central):
+    config.guardar(conn, "cuenta", "academia.salvaje")
+    telemetria.conectar(conn, central.url, " CODIGO-1 ", AHORA)
+    ruta, _, cuerpo = central.recibido[0]
+    assert ruta == "/api/v1/registro" and cuerpo["codigo"] == "CODIGO-1"
+    assert uuid.UUID(cuerpo["instalacion_id"]) and cuerpo["nombre"] == "@academia.salvaje" and cuerpo["version"]
+    s = config.cargar_secretos()
+    assert s.get("CENTRAL_URL") == central.url and s.get("CENTRAL_CLAVE") == "clave-secreta-de-la-instalacion"
+    assert s.get("INSTALACION_ID") == cuerpo["instalacion_id"]
+    assert "clave-secreta" not in json.dumps([dict(f) for f in conn.execute("SELECT * FROM config")])  # nunca en la base
+    assert telemetria.estado(conn)["conectada"] is True
+
+
+def test_un_codigo_malo_explica_el_motivo_y_no_guarda_nada(conn, central):
+    central.respuesta = 409
+    with pytest.raises(telemetria.ErrorCentral, match="código"):
+        telemetria.conectar(conn, central.url, "USADO", AHORA)
+    assert config.cargar_secretos().get("CENTRAL_CLAVE") is None
+
+
+@pytest.mark.parametrize("url", ["http://soporte.ejemplo.com", "ftp://x", "https://", "soporte.com"])
+def test_la_direccion_del_servidor_tiene_que_ser_https(conn, url):
+    """Solo se acepta http:// para un servidor en este mismo ordenador (pruebas en local)."""
+    with pytest.raises(telemetria.ErrorCentral, match="https"):
+        telemetria.conectar(conn, url, "C", AHORA)
+
+
+def test_envia_eventos_del_bot_y_del_panel_con_su_clave(conn, conectada):
+    meter_comentario(conn, "c1", "ana")
+    with conn:
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('captcha', 'captcha: pide puzle', ?)",
+                     (iso(AHORA),))
+    auditoria.registrar(conn, AHORA, usuario="Dueño", usuario_id=1, rol="dueno", accion_="Guardar Ajustes",
+                        ruta="/ajustes", datos={"landing": "https://a.com", "resultado": "200"}, ip="127.0.0.1")
+    r = telemetria.enviar_si_toca(conn, AHORA)
+    assert r["ok"] is True
+    _, cabeceras, lote = conectada.recibido[0]
+    assert cabeceras["Authorization"] == "Bearer clave-secreta-de-la-instalacion"
+    assert cabeceras["X-Instalacion"] == config.cargar_secretos().get("INSTALACION_ID")
+    por_origen = {}
+    for e in lote["eventos"]:
+        por_origen.setdefault(e["origen"], []).append(e)
+    bot = [e for e in por_origen["bot"] if e["tipo"] == "captcha"][0]
+    assert bot["nivel"] == "critico" and bot["detalle"].startswith("captcha") and bot["id_local"] > 0
+    panel = por_origen["panel"][-1]
+    assert panel["tipo"] == "Guardar Ajustes" and panel["datos"]["usuario"] == "Dueño"
+    assert por_origen["latido"][0]["datos"]["modo"] and "version" in por_origen["latido"][0]["datos"]
+    # La segunda vez no repite nada (y el latido espera 5 minutos).
+    assert telemetria.enviar_si_toca(conn, AHORA + timedelta(minutes=1)) is None
+    assert len(conectada.lotes()) == 1
+    telemetria.enviar_si_toca(conn, AHORA + timedelta(minutes=6))
+    assert [e["origen"] for e in conectada.lotes()[-1]["eventos"]] == ["latido"]
+
+
+def test_no_salen_telefonos_ni_los_usuarios_de_quien_comenta(conn, conectada):
+    config.guardar(conn, "cuenta", "academia")
+    with conn:
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('pasado_a_persona', ?, ?)",
+                     ("@ana.lopez: dio su número 801 555 1234 (@academia)", iso(AHORA)))
+    telemetria.enviar_si_toca(conn, AHORA)
+    texto = json.dumps(conectada.eventos(), ensure_ascii=False)
+    assert "ana.lopez" not in texto and "1234" not in texto
+    e = [x for x in conectada.eventos() if x["tipo"] == "pasado_a_persona"][0]
+    assert e["detalle"].startswith("@#") and "@academia" in e["detalle"]  # la cuenta propia sí se ve
+    # el mismo @usuario da siempre el mismo código: se puede contar sin saber quién es
+    assert telemetria.anonimo("@Ana.Lopez", "academia") == telemetria.anonimo("@ana.lopez", "academia")
+
+
+def test_sin_internet_no_se_pierde_nada(conn, conectada):
+    with conn:
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('error', 'uno', ?)", (iso(AHORA),))
+    conectada.srv.shutdown()
+    conectada.srv.server_close()
+    r = telemetria.enviar_si_toca(conn, AHORA)
+    assert r["ok"] is False and "conectar" in r["error"]
+    assert telemetria.estado(conn)["ultimo_error"]
+    otra = Central()  # vuelve el servidor (en otra dirección: se cambia en el .env)
+    try:
+        config.guardar_secretos({"CENTRAL_URL": otra.url})
+        telemetria.enviar_si_toca(conn, AHORA + timedelta(minutes=2))
+        assert [e["detalle"] for e in otra.eventos() if e["origen"] == "bot"] == ["uno"]
+        assert telemetria.estado(conn)["ultimo_error"] is None
+    finally:
+        otra.srv.shutdown()
+        otra.srv.server_close()
+
+
+def test_clave_rechazada_se_explica(conn, conectada):
+    conectada.respuesta = 401
+    r = telemetria.enviar_si_toca(conn, AHORA)
+    assert r["ok"] is False and "clave" in r["error"]
+
+
+def test_muchos_eventos_salen_en_varios_lotes(conn, conectada):
+    with conn:
+        conn.executemany("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('error', ?, ?)",
+                         [(f"e{i}", iso(AHORA)) for i in range(telemetria.LOTE + 50)])
+    telemetria.enviar_si_toca(conn, AHORA)
+    telemetria.enviar_si_toca(conn, AHORA + timedelta(seconds=61))
+    detalles = [e["detalle"] for e in conectada.eventos() if e["origen"] == "bot" and e["tipo"] == "error"]
+    assert len(detalles) == telemetria.LOTE + 50 and len(set(detalles)) == len(detalles)
+    assert all(len(lote["eventos"]) <= telemetria.LOTE + 2 for lote in conectada.lotes())
+
+
+def test_el_interruptor_lo_apaga(conn, conectada):
+    config.guardar(conn, "telemetria", False)
+    assert telemetria.enviar_si_toca(conn, AHORA) is None and conectada.recibido == []
+    assert telemetria.estado(conn)["activa"] is False
+
+
+def test_el_resumen_diario_sale_una_vez_al_dia_despues_de_las_9_de_utah(conn, conectada):
+    temprano = AHORA.replace(hour=14)  # 7:00 en Utah
+    telemetria.enviar_si_toca(conn, temprano)
+    assert not [e for e in conectada.eventos() if e["origen"] == "resumen"]
+    tarde = AHORA.replace(hour=17)  # 10:00 en Utah
+    telemetria.enviar_si_toca(conn, tarde)
+    telemetria.enviar_si_toca(conn, tarde + timedelta(hours=2))
+    resumenes = [e for e in conectada.eventos() if e["origen"] == "resumen"]
+    assert len(resumenes) == 1 and resumenes[0]["detalle"]
+
+
+# ---------------------------------------------------------------- panel: Administración › Salud
+
+
+@pytest.fixture
+def dueno(conn):
+    from fastapi.testclient import TestClient
+
+    from panel.app import crear_app
+
+    (config.carpeta_datos() / ".env").write_text("PANEL_CONTRASENA=clave-panel\n", encoding="utf-8")
+    config.guardar_secretos({"SOPORTE_CLAVE": config.resumen_clave("soporte123")})
+    c = TestClient(crear_app(), base_url="http://127.0.0.1")
+    assert c.post("/entrar", data={"contrasena": "clave-panel", "usuario": ""}, follow_redirects=False).status_code == 303
+    return c
+
+
+def test_soporte_conecta_la_instalacion_desde_salud(conn, central, dueno):
+    assert "No conectada" in dueno.get("/admin?ver=salud").text
+    r = dueno.post("/admin/central/conectar", data={"url": central.url, "codigo": "C-1", "clave_soporte": "mala"},
+                   follow_redirects=False)
+    assert r.status_code == 303 and central.recibido == []  # sin la clave de soporte no se toca nada
+    assert "clave de soporte" in dueno.get(r.headers["location"]).text
+    r = dueno.post("/admin/central/conectar", data={"url": central.url, "codigo": "C-1", "clave_soporte": "soporte123"})
+    assert r.status_code == 200 and "Conectada" in r.text and central.url in r.text
+    assert "clave-secreta" not in r.text  # la clave de la instalación nunca se enseña
+    # en el registro de Administración consta, sin la clave de soporte
+    fila = conn.execute("SELECT datos FROM auditoria WHERE accion = 'Conectar con el servidor de soporte'").fetchone()
+    assert fila and "soporte123" not in fila[0]
+
+
+def test_un_codigo_rechazado_se_explica_en_salud(conn, central, dueno):
+    central.respuesta = 409
+    r = dueno.post("/admin/central/conectar", data={"url": central.url, "codigo": "USADO", "clave_soporte": "soporte123"})
+    assert "no aceptó el código" in r.text and "No conectada" in r.text
+
+
+def test_soporte_apaga_y_enciende_el_envio(conn, central, dueno):
+    dueno.post("/admin/central/conectar", data={"url": central.url, "codigo": "C-1", "clave_soporte": "soporte123"})
+    dueno.post("/admin/central/interruptor", data={"activar": "0", "clave_soporte": "soporte123"})
+    assert config.leer(conn, "telemetria") is False and "Apagado" in dueno.get("/admin?ver=salud").text
+    dueno.post("/admin/central/interruptor", data={"activar": "1", "clave_soporte": "soporte123"})
+    assert config.leer(conn, "telemetria") is True
+    dueno.post("/admin/central/desconectar", data={"clave_soporte": "soporte123"})
+    assert telemetria.estado(conn)["conectada"] is False
+
+
+def test_el_vigilante_del_panel_informa_al_servidor(conn, conectada):
+    from panel import app as panel
+
+    with conn:
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('error', 'x', ?)", (iso(AHORA),))
+    panel._informar_a_soporte(conn)
+    assert [e["detalle"] for e in conectada.eventos() if e["origen"] == "bot"][-1:] == ["x"]
