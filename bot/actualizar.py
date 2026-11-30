@@ -2,8 +2,8 @@
 
 La versión nueva se copia (zip por AnyDesk) en una carpeta NUEVA al lado de la actual y se ejecuta
 `scripts/actualizar.*` desde ella:
-1. Copia de seguridad de bot.db en `copias/` (carpeta de datos).
-2. Para el bot y el panel (antes, si falta, descarga Chrome: si no hay red no se para nada).
+1. Para el bot y el panel (antes, si falta, descarga Chrome: si no hay red no se para nada).
+2. Copia de seguridad de bot.db en `copias/` (carpeta de datos), ya con el bot parado.
 3. Migra la base a la versión nueva.
 4. Apunta el arranque automático a esta carpeta y vuelve a arrancar.
 La carpeta anterior queda intacta. Para volver atrás: desde la carpeta anterior,
@@ -100,11 +100,19 @@ def actualizar() -> int:
             print("No se ha tocado nada: el bot sigue funcionando con la versión que tenía. "
                   "Revisa la conexión a internet y vuelve a ejecutar la actualización.")
             return 1
-    print("1/4 Copia de seguridad de la base de datos…")
-    copia = copia_seguridad()
-    print(f"    {copia or 'no había base todavía'}")
-    print("2/4 Parando el bot y el panel…")
+    # Auditoría 29 nov #14: primero se para y después se copia. Al revés, lo que el bot escribiera entre la copia y
+    # la parada (un privado enviado…) se perdía al volver atrás y la versión anterior lo volvía a mandar.
+    print("1/4 Parando el bot y el panel…")
     _parar_servicios()
+    print("2/4 Copia de seguridad de la base de datos…")
+    try:
+        copia = copia_seguridad()
+    except Exception as e:  # noqa: BLE001 — disco lleno, base ocupada…: no se toca nada y se vuelve a arrancar
+        _fallo("hacer la copia de seguridad de la base de datos", e)
+        _arrancar_servicios()
+        print("No se ha tocado nada: el bot sigue funcionando con la versión que tenía. Avisa a soporte.")
+        return 1
+    print(f"    {copia or 'no había base todavía'}")
     print("3/4 Actualizando la base de datos…")
     try:
         db.preparar().close()

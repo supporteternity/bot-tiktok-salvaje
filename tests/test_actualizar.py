@@ -180,3 +180,24 @@ def test_si_tampoco_se_puede_restaurar_la_copia_vuelve_a_arrancar(conn, sin_serv
     monkeypatch.setattr(actualizar, "_copiar_sqlite", copia_que_no_puede)
     assert actualizar.actualizar() == 1
     assert sin_servicios == ["parar", "arrancar"]
+
+
+def test_actualizar_para_el_bot_antes_de_copiar_la_base(conn, sin_servicios, monkeypatch):
+    """Auditoría 29 nov #14: la copia se hacía ANTES de parar el bot. Lo que el bot escribiera entre la copia y la
+    parada (p. ej. un privado enviado) se perdía al volver atrás, y la versión anterior lo volvía a mandar."""
+    original = actualizar.copia_seguridad
+    monkeypatch.setattr(actualizar, "copia_seguridad",
+                        lambda *a, **k: sin_servicios.append("copiar") or original(*a, **k))
+    assert actualizar.actualizar() == 0
+    assert sin_servicios[:2] == ["parar", "copiar"]
+
+
+def test_si_no_se_puede_hacer_la_copia_vuelve_a_arrancar_sin_tocar_la_base(conn, sin_servicios, monkeypatch):
+    def sin_sitio(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(actualizar, "copia_seguridad", sin_sitio)
+    migrada = []
+    monkeypatch.setattr(actualizar.db, "preparar", lambda: migrada.append(1))
+    assert actualizar.actualizar() == 1
+    assert sin_servicios == ["parar", "arrancar"] and migrada == []
