@@ -255,10 +255,17 @@ def migrar(conn: sqlite3.Connection) -> int:
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version > VERSION_ESQUEMA:
         raise RuntimeError(f"La base es de una versión más nueva ({version}) que este programa ({VERSION_ESQUEMA}).")
-    for numero in range(version + 1, VERSION_ESQUEMA + 1):
-        # executescript hace COMMIT antes; envolvemos en una transacción explícita.
-        conn.executescript(f"BEGIN;\n{MIGRACIONES[numero - 1]}\nPRAGMA user_version = {numero};\nCOMMIT;")
-    conn.executescript(f"BEGIN;\n{INDICES}\n{INDICES_V4}\nCOMMIT;")
+    try:
+        for numero in range(version + 1, VERSION_ESQUEMA + 1):
+            # executescript hace COMMIT antes; envolvemos en una transacción explícita.
+            conn.executescript(f"BEGIN;\n{MIGRACIONES[numero - 1]}\nPRAGMA user_version = {numero};\nCOMMIT;")
+        conn.executescript(f"BEGIN;\n{INDICES}\n{INDICES_V4}\nCOMMIT;")
+    except BaseException:
+        # Auditoría 29 nov #2: si una sentencia falla, executescript deja el BEGIN abierto. Sin este rollback la
+        # base quedaba bloqueada y la vuelta atrás de «actualizar» esperaba para siempre.
+        if conn.in_transaction:
+            conn.rollback()
+        raise
     return VERSION_ESQUEMA
 
 
@@ -266,15 +273,22 @@ def preparar(sembrar: bool = True) -> sqlite3.Connection:
     """Crea la carpeta de datos y bot.db si faltan, migra y rellena la config por defecto."""
     carpeta = config.carpeta_datos(crear=True)
     conn = conectar(carpeta / NOMBRE_DB)
-    migrar(conn)
-    config.inicializar(conn, carpeta)
-    if sembrar:
-        from bot import textos
+    try:
+        migrar(conn)
+        config.inicializar(conn, carpeta)
+        if sembrar:
+            from bot import textos
 
-        textos.sembrar(conn)  # D43: textos del instructivo en los tipos vacíos
-    with conn:
-        conn.execute(
-            "INSERT OR IGNORE INTO estado_bot (id, modo, nivel_ritmo, ultimo_latido, mensaje) VALUES (1, 'activo', ?, ?, ?)",
-            (config.leer(conn, "nivel_ritmo"), datetime.now(UTC).isoformat(timespec="seconds"), "Arrancando"),
-        )
+            textos.sembrar(conn)  # D43: textos del instructivo en los tipos vacíos
+        with conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO estado_bot (id, modo, nivel_ritmo, ultimo_latido, mensaje) "
+                "VALUES (1, 'activo', ?, ?, ?)",
+                (config.leer(conn, "nivel_ritmo"), datetime.now(UTC).isoformat(timespec="seconds"), "Arrancando"),
+            )
+    except BaseException:
+        if conn.in_transaction:  # auditoría 29 nov #2: nunca dejar la base bloqueada ni la conexión abierta
+            conn.rollback()
+        conn.close()
+        raise
     return conn

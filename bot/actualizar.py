@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import sqlite3
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -36,10 +37,22 @@ def copia_seguridad(motivo: str = "actualizar") -> Path | None:
     return destino
 
 
-def _copiar_sqlite(origen: Path, destino: Path) -> None:
-    src, dst = sqlite3.connect(origen), sqlite3.connect(destino)
+COPIA_MAXIMO = 120  # segundos: la copia de una base de un año tarda menos de uno
+
+
+def _copiar_sqlite(origen: Path, destino: Path, maximo: float = COPIA_MAXIMO) -> None:
+    """Auditoría 29 nov #2: con la base bloqueada por otro proceso, `backup()` reintentaba para siempre y
+    `actualizar` no llegaba a volver a arrancar nada. Ahora, pasado `maximo`, lanza TimeoutError."""
+    limite = time.monotonic() + maximo
+
+    def vigilar(_estado, _quedan, _total):
+        if time.monotonic() > limite:
+            raise TimeoutError(f"la base de datos sigue ocupada por otro programa tras {maximo:g} s")
+
+    src = sqlite3.connect(origen, timeout=maximo)
+    dst = sqlite3.connect(destino, timeout=maximo)
     try:
-        src.backup(dst)
+        src.backup(dst, pages=256, progress=vigilar, sleep=0.1)
     finally:
         src.close()
         dst.close()
@@ -98,8 +111,12 @@ def actualizar() -> int:
     except Exception as e:  # noqa: BLE001
         _fallo("actualizar la base de datos", e)
         if copia:
-            _copiar_sqlite(copia, db.ruta_db())  # la versión anterior no abre una base a medio migrar
-            print("    La base de datos ha vuelto a como estaba antes de actualizar.")
+            try:
+                _copiar_sqlite(copia, db.ruta_db())  # la versión anterior no abre una base a medio migrar
+                print("    La base de datos ha vuelto a como estaba antes de actualizar.")
+            except Exception as e2:  # noqa: BLE001 — aun así se vuelve a arrancar (auditoría 29 nov #2)
+                _fallo("devolver la base de datos a como estaba", e2)
+                print(f"    La copia de seguridad sigue en {copia}: avisa a soporte.")
         _arrancar_servicios()
         print("Se ha vuelto a arrancar la versión anterior: el bot sigue funcionando como antes. Avisa a soporte.")
         return 1

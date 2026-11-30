@@ -97,3 +97,86 @@ def test_restaurar_devuelve_la_base_y_guarda_la_que_habia(conn, sin_servicios):
 def test_restaurar_copia_inexistente(conn, sin_servicios, tmp_path):
     assert actualizar.restaurar(tmp_path / "no.db") == 1
     assert sin_servicios == []
+
+
+# ---------------------------------------------------------------- auditoría 29 nov #2
+# Si un ALTER fallaba a mitad de la migración, la transacción quedaba abierta y la conexión sin cerrar: la vuelta
+# atrás (copiar la copia de seguridad encima) esperaba el bloqueo para siempre y nunca volvía a arrancar nada.
+
+
+def _base_v2_que_fallara_en_la_migracion_3():
+    """Base «antigua» (v2, como una instalación del 25 nov) en la que la migración 3 fallará a mitad: la columna
+    `contactos.origen` ya existe."""
+    conn = sqlite3.connect(db.ruta_db())
+    for i in range(2):
+        conn.executescript(f"BEGIN;{db.MIGRACIONES[i]}PRAGMA user_version={i + 1};COMMIT;")
+    conn.execute("INSERT INTO reels (id, url) VALUES ('r1', 'u')")
+    conn.execute("ALTER TABLE contactos ADD COLUMN origen TEXT")
+    conn.commit()
+    conn.close()
+
+
+def test_migracion_que_falla_no_deja_la_base_bloqueada(tmp_path, monkeypatch):
+    monkeypatch.setenv(config.VAR_CARPETA_DATOS, str(tmp_path / "datos"))
+    config.carpeta_datos(crear=True)
+    _base_v2_que_fallara_en_la_migracion_3()
+    with pytest.raises(sqlite3.OperationalError):
+        db.preparar()
+    otra = sqlite3.connect(db.ruta_db(), timeout=0.5)
+    with otra:  # sin la transacción colgada, otra conexión puede escribir enseguida
+        otra.execute("INSERT INTO reels (id, url) VALUES ('r2', 'u')")
+    assert otra.execute("PRAGMA user_version").fetchone()[0] == 2  # la migración 3 no se quedó a medias
+    otra.close()
+
+
+def test_actualizar_con_migracion_que_falla_restaura_y_vuelve_a_arrancar(tmp_path, monkeypatch, sin_servicios):
+    import threading
+
+    monkeypatch.setenv(config.VAR_CARPETA_DATOS, str(tmp_path / "datos"))
+    config.carpeta_datos(crear=True)
+    _base_v2_que_fallara_en_la_migracion_3()
+    resultado = []
+    hilo = threading.Thread(target=lambda: resultado.append(actualizar.actualizar()), daemon=True)
+    hilo.start()
+    hilo.join(timeout=30)
+    assert not hilo.is_alive(), "actualizar se quedó colgado en la vuelta atrás"
+    assert resultado == [1] and sin_servicios == ["parar", "arrancar"]
+    c = sqlite3.connect(db.ruta_db())
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 2 and c.execute("SELECT id FROM reels").fetchall() == [("r1",)]
+    c.close()
+
+
+def test_la_copia_de_la_base_tiene_tiempo_maximo(tmp_path, monkeypatch):
+    """Si otro proceso no suelta la base, la copia acaba con un error en vez de esperar para siempre."""
+    origen, destino = tmp_path / "a.db", tmp_path / "b.db"
+    for ruta in (origen, destino):
+        c = sqlite3.connect(ruta)
+        c.execute("CREATE TABLE t (x)")
+        c.commit()
+        c.close()
+    bloqueo = sqlite3.connect(destino)
+    bloqueo.execute("BEGIN EXCLUSIVE")
+    try:
+        with pytest.raises(TimeoutError):
+            actualizar._copiar_sqlite(origen, destino, maximo=1)
+    finally:
+        bloqueo.rollback()
+        bloqueo.close()
+
+
+def test_si_tampoco_se_puede_restaurar_la_copia_vuelve_a_arrancar(conn, sin_servicios, monkeypatch):
+    conn.close()
+
+    def falla_la_base():
+        raise sqlite3.OperationalError("disk I/O error")
+
+    def copia_que_no_puede(origen, destino, maximo=actualizar.COPIA_MAXIMO):
+        if destino == db.ruta_db():
+            raise TimeoutError("la base de datos sigue ocupada")
+        original(origen, destino)
+
+    original = actualizar._copiar_sqlite
+    monkeypatch.setattr(actualizar.db, "preparar", falla_la_base)
+    monkeypatch.setattr(actualizar, "_copiar_sqlite", copia_que_no_puede)
+    assert actualizar.actualizar() == 1
+    assert sin_servicios == ["parar", "arrancar"]
