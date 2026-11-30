@@ -246,6 +246,31 @@ def test_el_token_del_webhook_no_queda_en_el_registro_ni_en_el_csv(conn, dueno):
     assert "TOKEN-SECRETO-123" not in json.dumps([dict(f) for f in registros(conn)], ensure_ascii=False)
     assert "TOKEN-SECRETO-123" not in dueno.get("/admin/linea.csv").text
 
+
+def test_una_accion_que_falla_tambien_queda_apuntada_con_resultado_500(conn, dueno):
+    """Auditoría 29 nov (#20): si la acción daba un error inesperado, no quedaba nada en el registro."""
+    with conn:
+        conn.execute("DELETE FROM estado_bot")  # así «Reanudar» falla por dentro
+    with pytest.raises(Exception):  # el error sigue saliendo igual que antes (el panel lo enseña como error 500)
+        dueno.post("/reanudar", follow_redirects=False)
+    a = registros(conn, "Reanudar el bot")
+    assert len(a) == 1 and a[0]["usuario"] == "Dueño" and json.loads(a[0]["datos"])["resultado"] == "500"
+
+
+def test_los_formularios_rechazados_por_direccion_u_origen_quedan_apuntados(conn, dueno):
+    """Auditoría 29 nov (#20): un POST desde otra web (Origin) o con otro nombre (Host, «DNS rebinding») se rechaza
+    sin hacer nada, y ahora además queda en el registro con su código."""
+    assert dueno.post("/pausar", headers={"origin": "https://web-mala.example"},
+                      follow_redirects=False).status_code == 403
+    assert dueno.post("/pausar", headers={"host": "web-mala.example"}, follow_redirects=False).status_code == 400
+    assert config.leer(conn, "orden_pausa") is False  # no se hizo nada
+    rechazos = [f for f in registros(conn) if f["accion"].startswith("Rechazado")]
+    assert [json.loads(f["datos"])["resultado"] for f in rechazos] == ["403", "400"]
+    assert all(f["ruta"] == "/pausar" and "Pausar el bot" in f["accion"] for f in rechazos)
+    assert "web-mala.example" in rechazos[0]["datos"] and "web-mala.example" in rechazos[1]["datos"]
+    assert dueno.get("/", headers={"host": "web-mala.example"}).status_code == 400
+    assert len([f for f in registros(conn) if f["accion"].startswith("Rechazado")]) == 2  # las visitas (GET) no
+
 # ---------------------------------------------------------------- A3 · página de Administración
 
 

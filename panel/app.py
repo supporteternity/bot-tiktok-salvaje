@@ -285,13 +285,37 @@ def crear_app() -> FastAPI:
             status_code=codigo,
         )
 
+    def apuntar_rechazo(request: Request, codigo: int, motivo: str, cabecera: str) -> None:
+        """Auditoría 29 nov (#20): un formulario (POST…) rechazado por dirección u origen también queda en el registro,
+        con su código y la cabecera que lo delató. Las visitas (GET) rechazadas no: no cambian nada."""
+        if request.method in METODOS_SIN_CAMBIOS:
+            return
+        ruta = request.url.path
+        try:
+            conn = db.conectar(hilos=True)
+            try:
+                u = usuario_de(request, conn)
+                auditoria.registrar(conn, ahora(), usuario=u.nombre if u else "(desconocido)",
+                                    usuario_id=u.id if u else None, rol=u.rol if u else None,
+                                    accion_=f"Rechazado ({motivo}): " + auditoria.accion(ruta)[0], ruta=ruta,
+                                    datos={"resultado": str(codigo),
+                                           cabecera: (request.headers.get(cabecera) or "")[:auditoria.MAX_VALOR]},
+                                    ip=_ip(request))
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            log.exception("No se pudo apuntar en la auditoría: %s %s", request.method, ruta)
+
     @app.middleware("http")
     async def exigir_login(request: Request, siguiente):
         # Antes que nada (también en /entrar y /entrar/crear): dirección local y formularios del propio panel.
         if not _host_local(request.headers.get("host", "")):
+            apuntar_rechazo(request, 400, "dirección no permitida", "host")
             return Response("Dirección no permitida: abre el panel en http://127.0.0.1:8765", status_code=400,
                             media_type="text/plain; charset=utf-8")
         if request.method not in METODOS_SIN_CAMBIOS and not _origen_valido(request):
+            apuntar_rechazo(request, 403, "formulario de otra web",
+                            "origin" if request.headers.get("origin") else "referer")
             return Response("Este formulario no viene del panel del bot: no se ha hecho nada.", status_code=403,
                             media_type="text/plain; charset=utf-8")
         ruta = request.url.path
@@ -313,17 +337,24 @@ def crear_app() -> FastAPI:
                 return await siguiente(request)
             cuerpo = await request.body() if request.method not in METODOS_SIN_CAMBIOS else b""
             antes = auditoria.instantanea(conn)
-            respuesta = await siguiente(request)
-            nombre, objeto = auditoria.accion(ruta)
-            datos = auditoria.datos_formulario(cuerpo, request.headers.get("content-type", ""))
-            datos["resultado"] = str(respuesta.status_code)
+            # Auditoría 29 nov (#20): si la acción falla con un error inesperado, también se apunta (resultado 500)
+            # y el error sigue saliendo igual que antes.
+            codigo = 500
             try:
-                auditoria.registrar(conn, ahora(), usuario=u.nombre, usuario_id=u.id, rol=u.rol, accion_=nombre,
-                                    ruta=ruta, objeto=objeto, datos=datos,
-                                    cambios=auditoria.diferencias(antes, auditoria.instantanea(conn)), ip=_ip(request))
-            except sqlite3.Error:
-                log.exception("No se pudo apuntar en la auditoría: %s %s", request.method, ruta)
-            return respuesta
+                respuesta = await siguiente(request)
+                codigo = respuesta.status_code
+                return respuesta
+            finally:
+                nombre, objeto = auditoria.accion(ruta)
+                datos = auditoria.datos_formulario(cuerpo, request.headers.get("content-type", ""))  # #12
+                datos["resultado"] = str(codigo)
+                try:
+                    auditoria.registrar(conn, ahora(), usuario=u.nombre, usuario_id=u.id, rol=u.rol, accion_=nombre,
+                                        ruta=ruta, objeto=objeto, datos=datos,
+                                        cambios=auditoria.diferencias(antes, auditoria.instantanea(conn)),
+                                        ip=_ip(request))
+                except sqlite3.Error:
+                    log.exception("No se pudo apuntar en la auditoría: %s %s", request.method, ruta)
         finally:
             conn.close()
 
