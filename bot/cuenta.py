@@ -10,7 +10,7 @@ import sys
 import time
 from datetime import datetime
 
-from bot import config, instalador, navegador
+from bot import config, instalador, navegador, procesos
 from bot.ritmo import iso
 
 log = logging.getLogger("bot.cuenta")
@@ -24,8 +24,9 @@ def conectar() -> bool:
     logs = config.carpeta_datos(crear=True) / "logs"
     logs.mkdir(exist_ok=True)  # en una carpeta de datos nueva aún no existe (daba «Internal Server Error»)
     salida = open(logs / "sesion.log", "a", encoding="utf-8")  # noqa: SIM115
-    extra = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} \
-        if sys.platform.startswith("win") else {"start_new_session": True}
+    # Windows: sin consola (como procesos.sin_ventana) y en su propio grupo. El Chrome que abre sí se ve.
+    extra = {"creationflags": procesos.CREATE_NO_WINDOW | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)} \
+        if sys.platform == "win32" else {"start_new_session": True}
     subprocess.Popen([sys.executable, "-m", "bot", "iniciar-sesion"], cwd=str(instalador.APP), stdin=subprocess.DEVNULL,
                      stdout=salida, stderr=subprocess.STDOUT, **extra)
     # Se espera a que la ventana esté abierta para que el panel ya muestre «Ya entré».

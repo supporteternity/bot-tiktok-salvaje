@@ -16,6 +16,7 @@ from pathlib import Path
 from playwright.sync_api import BrowserContext, Error as ErrorPlaywright, Page, Playwright, sync_playwright
 
 from bot import config
+from bot.procesos import sin_ventana
 from bot.selectores import URL_INICIO_SESION
 
 log = logging.getLogger("bot.navegador")
@@ -335,7 +336,8 @@ def _pid_vivo(pid: int) -> bool:
     if sys.platform.startswith("win"):
         import subprocess
 
-        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
+        # El panel lo pregunta al abrir la página Cuenta (cada 5 s mientras se inicia sesión): sin ventana negra.
+        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, **sin_ventana())
         return str(pid) in r.stdout
     try:
         os.kill(pid, 0)
@@ -366,7 +368,7 @@ def cerrar_ventana_sesion() -> bool:
     if not _pid_vivo(pid):
         return False
     if sys.platform.startswith("win"):
-        subprocess.run(["taskkill", "/PID", str(pid)], capture_output=True)  # sin /F: se cierra como al pulsar X
+        subprocess.run(["taskkill", "/PID", str(pid)], capture_output=True, **sin_ventana())  # sin /F: se cierra como al pulsar X
     else:
         os.kill(pid, signal.SIGTERM)
     return True

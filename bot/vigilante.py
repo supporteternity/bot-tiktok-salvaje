@@ -29,6 +29,8 @@ import traceback
 from collections.abc import Callable
 from datetime import UTC, datetime
 
+from bot.procesos import sin_ventana
+
 log = logging.getLogger("bot.vigilante")
 
 LIMITE = 10 * 60  # segundos sin ningún toque = colgado (la acción real más larga medida: ~100 s, 29 nov)
@@ -138,9 +140,9 @@ def cerrar_procesos_del_bot(espera_s: float = ESPERA_CIERRE_S) -> None:
     Nunca toca el Chrome personal del cliente: solo procesos que cuelgan de este."""
     if sys.platform == "win32":
         # /T = el árbol entero de este proceso (Chrome del bot incluido, y este mismo). Sin /F primero: cierre normal.
-        subprocess.run(["taskkill", "/T", "/PID", str(os.getpid())], capture_output=True)
+        subprocess.run(["taskkill", "/T", "/PID", str(os.getpid())], capture_output=True, **sin_ventana())
         time.sleep(espera_s)
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(os.getpid())], capture_output=True)
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(os.getpid())], capture_output=True, **sin_ventana())
         return
     hijos = _descendientes(os.getpid())
     for pid in hijos:

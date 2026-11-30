@@ -24,6 +24,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from bot import config
+from bot.procesos import sin_ventana
 
 APP = Path(__file__).resolve().parents[1]
 PREFIJO_MAC = "com.bottiktok"
@@ -150,7 +151,7 @@ class ErrorTareas(RuntimeError):
 
 
 def _schtasks(*args: str, comprobar: bool = False) -> subprocess.CompletedProcess:
-    r = subprocess.run(["schtasks", *args], capture_output=True, text=True, errors="replace")
+    r = subprocess.run(["schtasks", *args], capture_output=True, text=True, errors="replace", **sin_ventana())
     if comprobar and r.returncode != 0:
         raise ErrorTareas("El Programador de tareas de Windows no dejó registrar el bot: "
                           f"{(r.stderr or r.stdout).strip()}")
@@ -182,7 +183,8 @@ def servicio_instalado(nombre: str) -> bool:
     if sys.platform == "darwin":
         return ruta_plist(nombre).is_file()
     if sys.platform == "win32":
-        return subprocess.run(["schtasks", "/Query", "/TN", f"{PREFIJO_WIN}-{nombre}"], capture_output=True).returncode == 0
+        return subprocess.run(["schtasks", "/Query", "/TN", f"{PREFIJO_WIN}-{nombre}"], capture_output=True,
+                              **sin_ventana()).returncode == 0
     return False
 
 
@@ -417,7 +419,7 @@ def cerrar_chrome_del_bot(perfil: Path) -> None:
         orden = ("Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | "
                  f"Where-Object {{ $_.CommandLine -like '*{filtro}*' }} | "
                  "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
-        subprocess.run(["powershell", "-NoProfile", "-Command", orden], capture_output=True)
+        subprocess.run(["powershell", "-NoProfile", "-Command", orden], capture_output=True, **sin_ventana())
     else:
         # «--»: sin él, macOS toma el patrón (empieza por «--») por una opción y no cierra nada (auditoría 26 nov).
         subprocess.run(["pkill", "-f", "--", f"--user-data-dir={perfil}"], capture_output=True)
