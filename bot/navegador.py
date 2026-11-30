@@ -270,17 +270,26 @@ def iniciar_sesion(espera_perfil_s: float = 0) -> None:
 
     proc = subprocess.Popen([str(chrome), f"--user-data-dir={perfil}", *ARGS_PERFIL, URL_INICIO_SESION],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    archivo_pid().write_text(str(proc.pid), encoding="utf-8")  # el panel lo usa para «Ya entré»
-    _traer_al_frente()
-    print("Se ha abierto Chrome con el perfil del bot.", flush=True)
-    print("1. Inicia sesión en TikTok con el código QR (resuelve tú cualquier código o verificación).", flush=True)
-    print("2. Cuando veas tu cuenta, vuelve a esta ventana y pulsa Enter (o cierra ese Chrome con Cmd+Q / Alt+F4).", flush=True)
+    try:
+        archivo_pid().write_text(str(proc.pid), encoding="utf-8")  # el panel lo usa para «Ya entré»
+        _traer_al_frente()
+        print("Se ha abierto Chrome con el perfil del bot.", flush=True)
+        print("1. Inicia sesión en TikTok con el código QR (resuelve tú cualquier código o verificación).", flush=True)
+        print("2. Cuando veas tu cuenta, vuelve a esta ventana y pulsa Enter (o cierra ese Chrome con Cmd+Q / Alt+F4).", flush=True)
 
-    listo = threading.Event()
-    if sys.stdin is not None and sys.stdin.isatty():
-        threading.Thread(target=lambda: (sys.stdin.readline(), listo.set()), daemon=True).start()
-    while proc.poll() is None and not listo.is_set():
-        time.sleep(0.5)
+        listo = threading.Event()
+        if sys.stdin is not None and sys.stdin.isatty():
+            threading.Thread(target=lambda: (sys.stdin.readline(), listo.set()), daemon=True).start()
+        while proc.poll() is None and not listo.is_set():
+            time.sleep(0.5)
+    finally:  # auditoría 29 nov #3: también si se cierra la ventana (SystemExit): ese Chrome no se queda abierto
+        _cerrar_chrome_sesion(proc)
+    print("Listo. La sesión queda guardada en el perfil del bot.")
+
+
+def _cerrar_chrome_sesion(proc) -> None:
+    import subprocess
+
     try:
         if proc.poll() is None:
             proc.terminate()  # cierre normal de Chrome: guarda las cookies antes de salir
@@ -290,7 +299,6 @@ def iniciar_sesion(espera_perfil_s: float = 0) -> None:
                 proc.kill()
     finally:
         archivo_pid().unlink(missing_ok=True)
-    print("Listo. La sesión queda guardada en el perfil del bot.")
 
 
 # ---------------------------------------------------------------- ventana de inicio de sesión (desde el panel)

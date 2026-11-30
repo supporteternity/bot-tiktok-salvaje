@@ -1154,11 +1154,24 @@ def crear_app() -> FastAPI:
     return app
 
 
+def _revisar_servicio_bot(conn, vigia) -> None:
+    """Auditoría 29 nov #3: si el bot se quedó parado (ventana de «Iniciar sesión» cerrada sin pulsar Enter…), se
+    vuelve a arrancar y queda en el registro."""
+    if vigia.revisar():
+        log.warning("El bot estaba parado sin nadie iniciando sesión: se ha vuelto a arrancar")
+        with conn:
+            conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('bot_reactivado', ?, ?)",
+                         ("El bot estaba parado (¿se cerró la ventana de «Iniciar sesión»?): el panel lo volvió a "
+                          "arrancar", ahora().isoformat(timespec="seconds")))
+
+
 def _vigilante() -> None:
     """Hilo del panel: cada minuto revisa latido del bot, cola grande y resumen diario (§8)."""
     import threading
 
-    from bot import alertas
+    from bot import alertas, instalador
+
+    vigia = instalador.VigiaServicio()
 
     def bucle():
         while True:
@@ -1166,6 +1179,7 @@ def _vigilante() -> None:
                 conn = db.conectar()
                 try:
                     alertas.vigilar_una_vez(conn, ahora())
+                    _revisar_servicio_bot(conn, vigia)
                 finally:
                     conn.close()
             except Exception:  # noqa: BLE001 — p. ej. «database is locked» o disco lleno: se reintenta en 1 min

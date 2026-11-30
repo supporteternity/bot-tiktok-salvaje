@@ -50,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
         # El Chrome del bot no se puede abrir dos veces: se para el servicio del bot mientras tanto.
         servicio = instalador.servicio_instalado("bot")
         if servicio:
+            _vuelta_atras_al_cerrar_la_ventana(lambda: instalador.arrancar("bot"))
             print("Parando el bot mientras inicias sesión…")
             instalador.parar("bot")
         try:
@@ -94,6 +95,52 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     return correr_bot()
+
+
+CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT = 2, 5, 6
+
+
+def _vuelta_atras_al_cerrar_la_ventana(arrancar_bot) -> None:
+    """Auditoría 29 nov #3: si la persona cierra la ventana de «Iniciar sesión» en vez de pulsar Enter, el bot tiene
+    que volver a arrancar igual. En Mac/Linux llega SIGHUP (o SIGTERM): se convierte en SystemExit para que se
+    ejecuten los `finally` (cerrar bien ese Chrome y volver a arrancar el bot). En Windows llega CTRL_CLOSE_EVENT a
+    otro hilo y el proceso muere a los pocos segundos: el manejador vuelve a activar y lanzar la tarea él mismo."""
+    import signal
+
+    if sys.platform == "win32":
+        _al_cerrar_la_consola(arrancar_bot)
+        return
+
+    def salir(numero, _marco):
+        raise SystemExit(128 + numero)
+
+    for senal in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(senal, salir)
+
+
+def _al_cerrar_la_consola(accion, kernel32=None) -> None:
+    """Windows: `SetConsoleCtrlHandler`. Ctrl+C y Ctrl+Break los atiende Python (KeyboardInterrupt → finally); el
+    cierre de la ventana, el cierre de sesión y el apagado hacen `accion` aquí mismo, una sola vez."""
+    import ctypes
+    import threading
+
+    hecho = threading.Lock()
+    tipo = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)(ctypes.c_int, ctypes.c_uint)
+
+    def manejador(evento: int) -> int:
+        if evento not in (CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT):
+            return 0
+        if hecho.acquire(blocking=False):
+            try:
+                print("Volviendo a arrancar el bot…", flush=True)
+                accion()
+            except Exception:  # noqa: BLE001 — el vigilante del panel lo volverá a activar
+                pass
+        return 1
+
+    funcion = tipo(manejador)
+    _al_cerrar_la_consola.manejador = funcion  # que no lo borre el recolector mientras la consola siga abierta
+    (kernel32 or ctypes.windll.kernel32).SetConsoleCtrlHandler(funcion, True)
 
 
 def crear_clave_soporte() -> int:

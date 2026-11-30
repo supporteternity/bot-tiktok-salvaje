@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -200,6 +201,44 @@ def arrancar(nombre: str) -> None:
     elif sys.platform == "win32":
         _schtasks("/Change", "/TN", f"{PREFIJO_WIN}-{nombre}", "/ENABLE")
         _schtasks("/Run", "/TN", f"{PREFIJO_WIN}-{nombre}")
+
+
+def servicio_parado(nombre: str) -> bool:
+    """¿Está el servicio parado por `parar`? En Mac, descargado de launchd; en Windows, la tarea desactivada (se lee
+    del XML de la tarea: el texto de `schtasks /Query` cambia con el idioma de Windows)."""
+    if sys.platform == "darwin":
+        r = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{PREFIJO_MAC}.{nombre}"],
+                           capture_output=True, text=True)
+        return r.returncode != 0
+    if sys.platform == "win32":
+        r = _schtasks("/Query", "/TN", f"{PREFIJO_WIN}-{nombre}", "/XML")
+        ajustes = re.search(r"<Settings>(.*?)</Settings>", r.stdout or "", re.S)
+        return r.returncode == 0 and bool(ajustes) and re.search(
+            r"<Enabled>\s*false\s*</Enabled>", ajustes.group(1), re.I) is not None
+    return False
+
+
+class VigiaServicio:
+    """Auditoría 29 nov #3: el vigilante del panel vuelve a arrancar el bot si se quedó parado (p. ej. se cerró la
+    ventana de «Iniciar sesión» y en Windows la tarea quedó desactivada). Solo si lo ve parado en dos vueltas
+    seguidas (un «actualizar» o un cambio de cuenta lo paran unos segundos a propósito) y nadie está iniciando
+    sesión en ese momento (la ventana de Chrome de la sesión ocupa el perfil del bot)."""
+
+    def __init__(self) -> None:
+        self.vueltas_parado = 0
+
+    def revisar(self) -> bool:
+        from bot import navegador
+
+        if not servicio_instalado("bot") or navegador.ventana_sesion_abierta() or not servicio_parado("bot"):
+            self.vueltas_parado = 0
+            return False
+        self.vueltas_parado += 1
+        if self.vueltas_parado < 2:
+            return False
+        self.vueltas_parado = 0
+        arrancar("bot")
+        return True
 
 
 # ---------------------------------------------------------------- datos, Chrome y accesos directos
