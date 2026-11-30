@@ -165,6 +165,48 @@ def test_el_dueno_puede_cerrar_todas_las_sesiones(conn, dueno):
     a = registros(conn, "Cerrar todas las sesiones del panel")
     assert a and a[-1]["usuario"] == "Dueño"
 
+
+def test_los_fallos_de_otro_usuario_no_bloquean_al_dueno(conn, dueno):
+    """Auditoría 29 nov (#21): el contador de contraseñas falsas era uno para todos: 5 fallos de cualquiera (o de
+    un nombre inventado) dejaban fuera a la dueña con su contraseña buena. Ahora se cuenta por usuario."""
+    crear_equipo(dueno)
+    c = nuevo_cliente()  # el mismo panel para todos los intentos (el contador vive en el panel)
+    for _ in range(5):
+        assert entrar(c, "mala-123", "Carla").status_code == 401
+        assert entrar(c, "mala-123", "Pepe").status_code == 401  # no existe
+    assert entrar(c, CLAVE, "Dueño").status_code == 303
+    c.cookies.clear()
+    r = entrar(c, "equipo-123", " carla ")  # Carla sí espera, aunque escriba su nombre de otra forma
+    assert r.status_code == 429 and "Espera" in r.text
+
+
+def test_muchos_intentos_a_la_vez_solo_comprueban_cinco_contrasenas(conn, dueno, monkeypatch):
+    """Auditoría 29 nov (#21): /entrar corre en varios hilos y el contador no tenía cerrojo: 40 intentos a la vez
+    llegaban a comprobar 15 contraseñas en vez de 5."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    comprobadas = []
+    original = config.resumen_clave
+    monkeypatch.setattr(config, "resumen_clave", lambda *a, **k: comprobadas.append(1) or original(*a, **k))
+    c = nuevo_cliente()
+    with c, ThreadPoolExecutor(40) as hilos:
+        codigos = list(hilos.map(lambda i: entrar(c, f"mala-{i}", "Dueño").status_code, range(40)))
+    assert codigos.count(401) == 5 and codigos.count(429) == 35
+    assert len(comprobadas) == 5
+
+
+def test_un_usuario_que_no_existe_cuesta_lo_mismo_de_comprobar(conn, dueno, monkeypatch):
+    """Auditoría 29 nov (#21): con un nombre que no existe se contestaba enseguida (sin calcular el resumen de la
+    contraseña), y por el tiempo de respuesta se sabía qué usuarios existen."""
+    crear_equipo(dueno)
+    comprobadas = []
+    original = config.resumen_clave
+    monkeypatch.setattr(config, "resumen_clave", lambda *a, **k: comprobadas.append(1) or original(*a, **k))
+    assert entrar(nuevo_cliente(), "mala-123", "Carla").status_code == 401
+    existe = len(comprobadas)
+    assert entrar(nuevo_cliente(), "mala-123", "Pepe").status_code == 401
+    assert existe == 1 and len(comprobadas) - existe == 1
+
 # ---------------------------------------------------------------- A2 · registro de quién hizo qué
 
 

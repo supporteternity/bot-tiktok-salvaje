@@ -28,6 +28,8 @@ ADMIN = ("dueno", "soporte")  # pueden ver Administración y gestionar usuarios
 NOMBRE_DUENO = "Dueño"
 MIN_CLAVE = 6
 MAX_NOMBRE = 40
+# Resumen con el que se compara la contraseña cuando el usuario no existe (no coincide con ninguna).
+_RESUMEN_FALSO = "pbkdf2$" + "0" * 32 + "$" + "0" * 64
 
 
 @dataclass(frozen=True)
@@ -100,7 +102,10 @@ def comprobar(conn: sqlite3.Connection, nombre: str, clave: str) -> tuple[Usuari
     nombre = (nombre or "").strip()
     if nombre:
         u = _usuario(conn.execute("SELECT * FROM usuarios WHERE nombre = ? AND activo = 1", (nombre,)).fetchone())
-        if u and config.clave_coincide(clave, u.clave):
+        # Auditoría 29 nov (#21): si el usuario no existe se calcula igual el resumen (con uno que nunca coincide),
+        # así el tiempo de respuesta no dice qué nombres existen.
+        coincide = config.clave_coincide(clave, u.clave if u else _RESUMEN_FALSO)
+        if u and coincide:
             return u, None
         return None, "Usuario o contraseña incorrectos"
     filas = activos(conn)

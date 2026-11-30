@@ -14,6 +14,7 @@ import logging
 import secrets
 import sqlite3
 import sys
+import threading
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from time import monotonic
@@ -360,8 +361,37 @@ def crear_app() -> FastAPI:
 
     # ------------------------------------------------------------ login
 
-    # Contraseñas falsas seguidas (en memoria: el panel es uno y solo escucha en este ordenador).
-    intentos = {"fallos": 0, "hasta": 0.0}
+    # Contraseñas falsas seguidas (en memoria: el panel es uno y solo escucha en este ordenador). Auditoría 29 nov
+    # (#21): se cuentan por usuario (así los fallos de otro, o de un nombre inventado, no dejan fuera a la dueña) y
+    # con cerrojo, porque /entrar corre en varios hilos a la vez. Por dirección IP no: todo llega desde 127.0.0.1.
+    intentos: dict[str, dict[str, float]] = {}
+    cerrojo_intentos = threading.Lock()
+    MAX_CONTADORES = 500  # nombres distintos que se recuerdan (los inventados no pueden llenar la memoria)
+
+    def clave_intentos(conn: sqlite3.Connection, usuario: str) -> str:
+        """De quién son los intentos: el nombre escrito (sin mayúsculas ni espacios de más). Sin nombre y con un
+        solo usuario, es ese usuario (entrar sin nombre o con su nombre cuenta igual)."""
+        nombre = " ".join((usuario or "").split())
+        if not nombre:
+            filas = usuarios.activos(conn)
+            nombre = filas[0]["nombre"] if len(filas) == 1 else ""
+        return nombre.casefold()
+
+    def reservar_intento(clave: str, momento: float) -> float:
+        """Apunta el intento ANTES de comprobar la contraseña (como si fuera a fallar), así varios a la vez no se
+        cuelan mientras se comprueba. Devuelve los segundos que quedan de espera (0 = se puede comprobar)."""
+        with cerrojo_intentos:
+            if clave not in intentos and len(intentos) >= MAX_CONTADORES:
+                for k in [k for k, v in intentos.items() if v["hasta"] <= momento]:
+                    del intentos[k]
+            cuenta_ = intentos.setdefault(clave, {"fallos": 0, "hasta": 0.0})
+            if momento < cuenta_["hasta"]:  # mientras dura la espera no se comprueba ninguna, ni la buena
+                return cuenta_["hasta"] - momento
+            cuenta_["fallos"] += 1
+            if cuenta_["fallos"] >= FALLOS_ANTES_DE_ESPERAR:
+                extra = cuenta_["fallos"] - FALLOS_ANTES_DE_ESPERAR
+                cuenta_["hasta"] = momento + min(ESPERA_FALLOS_SEG * 2 ** min(extra, 10), ESPERA_FALLOS_MAX_SEG)
+            return 0.0
 
     @app.get("/entrar", response_class=HTMLResponse)
     def entrar_form(request: Request):
@@ -379,26 +409,24 @@ def crear_app() -> FastAPI:
     def entrar(request: Request, contrasena_form: str = Form(alias="contrasena"), usuario: str = Form(""),
                conn=Depends(conexion)):
         crear = not hay_usuarios()
-        momento = _reloj()
-        if momento < intentos["hasta"]:  # mientras dura la espera no se comprueba ninguna, ni la buena
-            segundos = int(intentos["hasta"] - momento) + 1
+        clave = clave_intentos(conn, usuario)
+        espera = reservar_intento(clave, _reloj())
+        if espera:
+            segundos = int(espera) + 1
             return plantillas.TemplateResponse(
                 request, "entrar.html", {"error": f"Demasiados intentos seguidos. Espera {segundos} segundos y vuelve "
                                                   "a escribir la contraseña.", "crear": crear,
                                          "con_usuario": varios_usuarios()}, status_code=429)
         u, motivo = usuarios.comprobar(conn, usuario, contrasena_form)
         if not u:
-            intentos["fallos"] += 1
-            if intentos["fallos"] >= FALLOS_ANTES_DE_ESPERAR:
-                extra = intentos["fallos"] - FALLOS_ANTES_DE_ESPERAR
-                intentos["hasta"] = momento + min(ESPERA_FALLOS_SEG * 2 ** min(extra, 10), ESPERA_FALLOS_MAX_SEG)
             if not crear:
                 auditoria.registrar(conn, ahora(), usuario=usuario.strip()[:40] or "(sin usuario)",
                                     accion_="Contraseña incorrecta al entrar", ruta="/entrar", ip=_ip(request))
             return plantillas.TemplateResponse(request, "entrar.html", {"error": motivo, "crear": crear,
                                                                         "con_usuario": varios_usuarios()},
                                                status_code=401)
-        intentos.update(fallos=0, hasta=0.0)
+        with cerrojo_intentos:  # entró: su contador vuelve a cero
+            intentos.pop(clave, None)
         usuarios.apuntar_acceso(conn, u.id, ahora())
         auditoria.registrar(conn, ahora(), usuario=u.nombre, usuario_id=u.id, rol=u.rol, accion_="Entrar al panel",
                             ruta="/entrar", ip=_ip(request))
