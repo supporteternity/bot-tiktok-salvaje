@@ -158,15 +158,22 @@ _FORMULA = ("=", "+", "-", "@", "\t", "\r", "\n")
 # Lo que sí puede empezar así y no es una fórmula: un teléfono (+1 801…) o un @usuario de TikTok (letras, números,
 # punto y guion bajo: sin paréntesis no se puede montar ninguna fórmula).
 _SEGURO = re.compile(r"[+-]?[\d\s().-]+|@[\w.]+")
+# Auditoría 29 nov (#31): un Excel en español (es-ES, es-MX) separa las celdas por «;», y un tabulador o un salto de
+# línea también pueden empezar celda nueva. Lo que va justo después también se trata como el principio de una celda.
+_TRAS_SEPARADOR = re.compile(r"(?<=[;\t\r\n])[=+\-@][^;\t\r\n]*")
 
 
 def _celda(valor):
     """Celda del CSV que se abre en Excel. Auditoría 26 nov (hallazgo 12): un comentario o nombre de TikTok que
     empiece por «=» se ejecutaba como fórmula (p. ej. un enlace trampa en el Excel de los leads, con teléfonos).
-    Se le pone ' delante, que Excel entiende como «esto es texto»."""
-    if isinstance(valor, str) and valor.startswith(_FORMULA) and not _SEGURO.fullmatch(valor):
-        return "'" + valor
-    return valor
+    Se le pone ' delante, que Excel entiende como «esto es texto». También a lo que va después de cada «;»,
+    tabulador o salto de línea («Ana;=HYPERLINK(…)»)."""
+    if not isinstance(valor, str):
+        return valor
+    texto = _TRAS_SEPARADOR.sub(lambda m: m[0] if _SEGURO.fullmatch(m[0]) else "'" + m[0], valor)
+    if valor.startswith(_FORMULA) and not _SEGURO.fullmatch(valor):
+        return "'" + texto
+    return texto
 
 
 def _host_local(host: str) -> bool:
@@ -1016,7 +1023,7 @@ def crear_app() -> FastAPI:
     @app.get("/registro.csv")
     def registro_csv(estado: str | None = None, conn=Depends(conexion)):
         salida = io.StringIO()
-        w = csv.writer(salida)
+        w = csv.writer(salida, quoting=csv.QUOTE_ALL)  # #31: el «;» no parte celdas
         filas = filas_registro(conn, estado or None, limite=None, detalle=False)
         w.writerow(["id", "reel_id", "usuario", "texto", "estado", "ofensivo", "intentos", "ultimo_error", "comentado_en", "actualizado_en"])
         for f in filas:
@@ -1083,7 +1090,7 @@ def crear_app() -> FastAPI:
     @app.get("/leads.csv")
     def leads_csv(filtro: str = "", conn=Depends(conexion)):
         salida = io.StringIO()
-        w = csv.writer(salida)
+        w = csv.writer(salida, quoting=csv.QUOTE_ALL)  # #31: el «;» no parte celdas
         campos = ("creado_en", "usuario", "nombre", "telefono", "video_url", "palabra_clave", "hablado_en", "vendedor")
         w.writerow(["fecha", "usuario_tiktok", "nombre", "telefono", "video", "palabra_clave", "ya_hablado", "vendedor"])
         for f in filas_leads(conn, filtro, limite=None):
@@ -1215,7 +1222,7 @@ def crear_app() -> FastAPI:
     def admin_csv(request: Request, conn=Depends(conexion)):
         solo_admin(request)
         salida = io.StringIO()
-        w = csv.writer(salida)
+        w = csv.writer(salida, quoting=csv.QUOTE_ALL)  # #31: el «;» no parte celdas
         w.writerow(["cuando", "origen", "quien", "rol", "que", "nivel", "detalle", "cambios", "ip"])
         for r in admin.linea(conn, ahora(), **_filtros(request)):
             w.writerow([_celda(x) for x in (r["cuando"], r["origen"], r["quien"], r["rol"], r["que"], r["nivel"],

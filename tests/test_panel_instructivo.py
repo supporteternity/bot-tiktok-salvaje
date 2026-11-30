@@ -25,7 +25,7 @@ def test_leads_lista_marca_hablado_y_exporta(cliente, conn, monkeypatch):  # noq
     assert conn.execute("SELECT tipo FROM envios").fetchone()[0] == "seguimiento"
     assert "Ya hablamos · Carlos" in cliente.get("/leads").text
     csv = cliente.get("/leads.csv").text.lstrip("﻿")
-    assert csv.splitlines()[0].startswith("fecha,usuario_tiktok") and "@ana" in csv and "8015551234" in csv
+    assert csv.splitlines()[0].startswith('"fecha","usuario_tiktok"') and "@ana" in csv and "8015551234" in csv
 
 
 def test_personas_que_esperan_al_equipo(cliente, conn):  # noqa: F811
