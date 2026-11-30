@@ -37,6 +37,7 @@ CADA_LATIDO = timedelta(minutes=5)
 HORA_RESUMEN = time(9, 0)  # como el correo de resumen (hora de Utah)
 TIEMPO = 15  # segundos de espera por petición
 _USUARIO = re.compile(r"@([\w.]+)")
+_AVISO = re.compile(r"Aviso (\d+)")  # «Aviso N: …» al principio del detalle de `pausa_privados` (bot/ejecutor.py)
 
 
 class ErrorCentral(RuntimeError):
@@ -166,10 +167,17 @@ def _anon_datos(valor, cuenta: str):
     return valor
 
 
+def _datos_evento(e: sqlite3.Row) -> dict:
+    datos = {"nombre": admin.nombre_evento(e["tipo"]), "con_captura": bool(e["captura"])}
+    # La pausa de privados lleva su número de aviso aparte: el servidor central avisa desde el 3 sin leer el texto.
+    if e["tipo"] == "pausa_privados" and (m := _AVISO.match(e["detalle"] or "")):
+        datos["aviso"] = int(m.group(1))
+    return datos
+
+
 def _del_bot(conn: sqlite3.Connection, desde: int, cuenta: str) -> list[dict]:
     return [{"origen": "bot", "id_local": e["id"], "tipo": e["tipo"], "nivel": admin.nivel_evento(e["tipo"]),
-             "detalle": anonimo(e["detalle"], cuenta)[:1000], "creado_en": e["creado_en"],
-             "datos": {"nombre": admin.nombre_evento(e["tipo"]), "con_captura": bool(e["captura"])}}
+             "detalle": anonimo(e["detalle"], cuenta)[:1000], "creado_en": e["creado_en"], "datos": _datos_evento(e)}
             for e in conn.execute("SELECT * FROM eventos WHERE id > ? ORDER BY id LIMIT ?", (desde, LOTE))]
 
 

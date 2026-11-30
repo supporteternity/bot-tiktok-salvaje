@@ -251,3 +251,15 @@ def test_el_vigilante_del_panel_informa_al_servidor(conn, conectada):
         conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('error', 'x', ?)", (iso(AHORA),))
     panel._informar_a_soporte(conn)
     assert [e["detalle"] for e in conectada.eventos() if e["origen"] == "bot"][-1:] == ["x"]
+
+
+def test_la_pausa_de_privados_lleva_el_numero_de_aviso_en_datos(conn, conectada):
+    """El servidor central lee `datos.aviso` (alerta con el aviso 3 o más) sin depender del texto del detalle."""
+    with conn:
+        conn.executemany("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('pausa_privados', ?, ?)", [
+            ("Aviso 3: tampoco llegó el privado de prueba tras la pausa anterior. Pausa de 24 h", iso(AHORA)),
+            ("pausa sin número de aviso", iso(AHORA))])
+    telemetria.enviar_si_toca(conn, AHORA)
+    con_numero, sin_numero = [e for e in conectada.eventos() if e["tipo"] == "pausa_privados"]
+    assert con_numero["datos"]["aviso"] == 3
+    assert "aviso" not in sin_numero["datos"]
