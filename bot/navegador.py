@@ -47,6 +47,16 @@ def carpeta_perfil() -> Path:
     return config.carpeta_datos(crear=True) / "perfil"
 
 
+# Mensajes, nombres y fotos de los chats (selectores P4 y P7), borrosos durante la captura (auditoría 29 nov #13).
+_OCULTAR_CHATS = """() => {
+  const s = document.createElement('style');
+  s.setAttribute('data-bot-privado', '');
+  s.textContent = '[data-e2e^="dm-new-"], [data-e2e^="chat-"], [data-e2e*="conversation"] ' +
+                  '{ filter: blur(10px) !important; }';
+  document.head.appendChild(s);
+}"""
+
+
 def carpeta_capturas() -> Path:
     ruta = config.carpeta_datos(crear=True) / "capturas"
     ruta.mkdir(parents=True, exist_ok=True)
@@ -171,8 +181,19 @@ class Navegador:
         limpio = re.sub(r"[^\w-]+", "_", nombre).strip("_") or "captura"
         base = carpeta_capturas() / f"{datetime.now():%Y%m%d-%H%M%S}-{limpio}"
         png, html = base.with_suffix(".png"), base.with_suffix(".html")
-        self.pagina.screenshot(path=str(png))
-        html.write_text(self.pagina.content(), encoding="utf-8")
+        if "/messages" not in (self.pagina.url or ""):
+            self.pagina.screenshot(path=str(png))
+            html.write_text(self.pagina.content(), encoding="utf-8")
+            return png, html
+        # Auditoría 29 nov #13: en un chat o en la bandeja, los mensajes y nombres pueden llevar el teléfono de un lead,
+        # y la captura se adjunta al correo de alerta. Se capturan borrosos y el HTML (con todo el texto) no se guarda.
+        self.pagina.evaluate(_OCULTAR_CHATS)
+        try:
+            self.pagina.screenshot(path=str(png))
+        finally:
+            self.pagina.evaluate("document.querySelectorAll('style[data-bot-privado]').forEach(e => e.remove())")
+        html.write_text(f"<!-- Captura de {self.pagina.url.split('?')[0]}: el HTML de los chats no se guarda "
+                        "(puede llevar teléfonos de leads). -->\n", encoding="utf-8")
         return png, html
 
     def esperar_a_que_cierren(self) -> None:

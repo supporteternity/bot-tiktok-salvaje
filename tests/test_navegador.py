@@ -134,3 +134,20 @@ def test_borra_las_capturas_de_mas_de_30_dias(datos):
 
 def test_sin_carpeta_de_capturas_no_falla(datos):
     assert navegador.limpiar_capturas() == []
+
+
+def test_captura_de_un_chat_no_guarda_los_mensajes_ni_los_nombres(datos):
+    """Auditoría 29 nov #13: una captura de error dentro de un chat (PNG + HTML) podía llevar el teléfono de un lead y
+    se adjuntaba al correo de alerta. En las páginas de mensajes, la captura sale con los mensajes y nombres borrosos
+    y el HTML no se guarda."""
+    chat = ('<div data-e2e="dm-new-conversation-nickname">Ana López</div>'
+            '<div data-e2e="dm-new-chat-item"><p data-e2e="dm-new-message-text">mi número es 801 555 1234</p></div>')
+    with navegador.Navegador(visible=False) as nav:
+        nav.pagina.route("https://www.tiktok.com/**", lambda ruta: ruta.fulfill(body=chat, content_type="text/html"))
+        nav.pagina.goto("https://www.tiktok.com/messages?lang=es")
+        png, html = nav.captura("aviso-chat")
+        assert png.is_file()
+        texto = html.read_text(encoding="utf-8")
+        assert "801 555 1234" not in texto and "Ana López" not in texto
+        # después de capturar, la página vuelve a estar como estaba (el bot sigue usándola)
+        assert nav.pagina.evaluate("document.querySelectorAll('style[data-bot-privado]').length") == 0
