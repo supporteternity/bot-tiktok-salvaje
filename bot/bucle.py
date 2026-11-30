@@ -363,6 +363,13 @@ class Bucle:
                     self.conn.executemany("UPDATE eventos SET captura = NULL WHERE id = ?", viejos)
         except Exception as e:  # noqa: BLE001 — limpiar nunca debe parar al bot
             log.warning("No se pudieron limpiar las capturas viejas: %s", e)
+        try:  # auditoría 29 nov #25: registros, copias y perfiles desconectados viejos, también una vez al día
+            from bot import limpieza
+
+            limpieza.podar_base(self.conn, ahora)
+            limpieza.podar_carpetas(ahora)
+        except Exception as e:  # noqa: BLE001 — limpiar nunca debe parar al bot
+            log.warning("No se pudieron borrar los registros viejos: %s", e)
         try:
             ok, detalle = self.pantallas.autoprueba()
         except AvisoTikTok:

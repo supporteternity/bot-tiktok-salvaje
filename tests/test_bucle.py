@@ -165,6 +165,21 @@ def test_en_el_descanso_diario_se_borran_las_capturas_viejas(b, conn):
     assert capturas == {"c1: x": None, "c2: x": str(nueva)}
 
 
+def test_en_el_descanso_diario_se_podan_los_registros_viejos(b, conn, monkeypatch):
+    """Auditoría 29 nov #25: una vez al día, en el descanso, se borran los registros, copias y perfiles viejos. Si la
+    poda falla, el bot sigue (limpiar nunca debe pararlo)."""
+    from bot import limpieza
+
+    llamadas = []
+    monkeypatch.setattr(limpieza, "podar_base", lambda c, ahora: llamadas.append("base") or {"eventos": 3})
+    monkeypatch.setattr(limpieza, "podar_carpetas", lambda ahora: llamadas.append("carpetas") or 1 / 0)
+    ini, _ = b.ritmo.descanso_diario(T0 + timedelta(days=1))
+    b.vuelta(ini + timedelta(minutes=5))
+    b.vuelta(ini + timedelta(minutes=30))  # el mismo día, solo una vez
+    assert llamadas == ["base", "carpetas"]
+    assert b.pantallas.autopruebas == 1  # la revisión diaria se hizo igual
+
+
 def test_autoprueba_fallida_avisa_por_email(b, conn):
     b.pantallas.autoprueba_ok = False
     ini, _ = b.ritmo.descanso_diario(T0 + timedelta(days=1))
