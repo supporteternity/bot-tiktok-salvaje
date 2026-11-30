@@ -235,14 +235,15 @@ def conectar(ruta: Path | None = None, hilos: bool = False) -> sqlite3.Connectio
 
 
 @contextmanager
-def junto(conn: sqlite3.Connection):
+def junto(conn: sqlite3.Connection, inmediata: bool = False):
     """Varios cambios que van juntos: se guardan todos o ninguno (auditoría 26 nov, hallazgo 20). Si ya hay un
     grupo abierto, estos cambios entran en él y se guardan al cerrarse el de fuera (un `with conn:` dentro de otro
     guardaba a mitad)."""
     if conn.in_transaction:
         yield
         return
-    conn.execute("BEGIN")
+    # `inmediata`: toma ya el permiso de escritura, así otro proceso no puede leer lo mismo y escribir a la vez (#22).
+    conn.execute("BEGIN IMMEDIATE" if inmediata else "BEGIN")
     try:
         yield
     except BaseException:
@@ -251,18 +252,39 @@ def junto(conn: sqlite3.Connection):
     conn.commit()
 
 
+def _sentencias(script: str) -> list[str]:
+    """Las sentencias de un script SQL, una a una (para ejecutarlas dentro de una transacción ya abierta:
+    executescript la cerraría)."""
+    sentencias, actual = [], ""
+    for linea in script.splitlines(keepends=True):
+        actual += linea
+        if sqlite3.complete_statement(actual):
+            if actual.strip():
+                sentencias.append(actual.strip())
+            actual = ""
+    if actual.strip() and actual.strip().strip(";").strip() and not actual.strip().startswith("--"):
+        sentencias.append(actual.strip())
+    return sentencias
+
+
 def migrar(conn: sqlite3.Connection) -> int:
-    version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if version > VERSION_ESQUEMA:
-        raise RuntimeError(f"La base es de una versión más nueva ({version}) que este programa ({VERSION_ESQUEMA}).")
+    """Lleva la base a VERSION_ESQUEMA. Auditoría 29 nov #22: con el bot y el panel arrancando a la vez, los dos leían
+    la versión antes de migrar y el segundo repetía la migración («table usuarios already exists»). Ahora todo va en
+    una sola transacción BEGIN IMMEDIATE (el otro espera) y la versión se lee ya dentro: el segundo no hace nada.
+    Si algo falla, no queda nada a medias (auditoría 29 nov #2)."""
+    conn.execute("BEGIN IMMEDIATE")
     try:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version > VERSION_ESQUEMA:
+            raise RuntimeError(f"La base es de una versión más nueva ({version}) que este programa ({VERSION_ESQUEMA}).")
         for numero in range(version + 1, VERSION_ESQUEMA + 1):
-            # executescript hace COMMIT antes; envolvemos en una transacción explícita.
-            conn.executescript(f"BEGIN;\n{MIGRACIONES[numero - 1]}\nPRAGMA user_version = {numero};\nCOMMIT;")
-        conn.executescript(f"BEGIN;\n{INDICES}\n{INDICES_V4}\nCOMMIT;")
+            for sentencia in _sentencias(MIGRACIONES[numero - 1]):
+                conn.execute(sentencia)
+            conn.execute(f"PRAGMA user_version = {numero}")
+        for sentencia in _sentencias(INDICES + "\n" + INDICES_V4):
+            conn.execute(sentencia)
+        conn.commit()
     except BaseException:
-        # Auditoría 29 nov #2: si una sentencia falla, executescript deja el BEGIN abierto. Sin este rollback la
-        # base quedaba bloqueada y la vuelta atrás de «actualizar» esperaba para siempre.
         if conn.in_transaction:
             conn.rollback()
         raise

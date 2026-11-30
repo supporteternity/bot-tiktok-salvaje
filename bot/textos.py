@@ -184,10 +184,15 @@ def marcar_usado(conn: sqlite3.Connection, texto_id: int) -> None:
 def sembrar(conn: sqlite3.Connection) -> int:
     """D43: carga los textos del instructivo en los tipos que aún no tienen ninguno, y el enlace de la academia si
     no hay enlace. Nunca pisa lo que el cliente ya escribió. Devuelve cuántos textos añadió."""
-    hay = {t for (t,) in conn.execute("SELECT DISTINCT tipo FROM textos")}
-    nuevos = [(tipo, contenido) for tipo, lista in TEXTOS_INSTRUCTIVO.items() if tipo not in hay for contenido in lista]
-    with conn:
+    from bot import db
+
+    # Auditoría 29 nov #22: comprobar y escribir en la misma transacción (BEGIN IMMEDIATE). Con el bot y el panel
+    # arrancando a la vez, los dos veían los tipos vacíos y los textos se sembraban dos veces.
+    with db.junto(conn, inmediata=True):
+        hay = {t for (t,) in conn.execute("SELECT DISTINCT tipo FROM textos")}
+        nuevos = [(tipo, contenido) for tipo, lista in TEXTOS_INSTRUCTIVO.items() if tipo not in hay
+                  for contenido in lista]
         conn.executemany("INSERT INTO textos (tipo, contenido) VALUES (?, ?)", nuevos)
-    if not config.leer(conn, "landing"):
+    if not config.leer(conn, "landing"):  # escribirlo dos veces no hace daño: fuera del grupo
         config.guardar(conn, "landing", LANDING_INSTRUCTIVO)
     return len(nuevos)

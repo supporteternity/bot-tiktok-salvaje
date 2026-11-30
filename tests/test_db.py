@@ -126,3 +126,58 @@ def test_migracion_v3_pone_etapa_b_a_quien_ya_tiene_la_info(datos):
         conn.execute("INSERT INTO contactos (user_id, usuario) VALUES ('3', 'c')")
     db.migrar(conn)
     assert [f[0] for f in conn.execute("SELECT etapa FROM contactos ORDER BY user_id")] == ["B", "A", "A"]
+
+
+# ---------------------------------------------------------------- auditoría 29 nov #22: bot y panel a la vez
+
+
+def _a_la_vez(n: int, funcion) -> list[str]:
+    """Lanza `funcion` en n procesos que arrancan a la vez (como el bot y el panel al iniciar sesión)."""
+    import multiprocessing as mp
+
+    ctx = mp.get_context("spawn")
+    barrera, cola = ctx.Barrier(n), ctx.Queue()
+    procesos = [ctx.Process(target=_arrancar, args=(str(config.carpeta_datos()), barrera, cola, funcion))
+                for _ in range(n)]
+    [p.start() for p in procesos]
+    [p.join(60) for p in procesos]
+    return [cola.get(timeout=5) for _ in procesos]
+
+
+def _arrancar(datos, barrera, cola, funcion):
+    import os
+
+    os.environ[config.VAR_CARPETA_DATOS] = datos
+    from bot import db as base
+
+    barrera.wait()
+    try:
+        if funcion == "preparar":
+            base.preparar().close()
+        cola.put("ok")
+    except Exception as e:  # noqa: BLE001
+        cola.put(f"{type(e).__name__}: {e}")
+
+
+def test_bot_y_panel_migrando_a_la_vez_no_se_caen_ni_siembran_dos_veces(datos, monkeypatch):
+    """Auditoría 29 nov #22: `migrar` leía la versión fuera de la transacción y `sembrar` no era atómico. Bot y panel
+    arrancando a la vez sobre una base sin migrar: uno se caía («table usuarios already exists») y los textos se
+    sembraban dos veces. Se repite varias veces porque es una carrera."""
+    import sqlite3
+
+    from bot import textos
+
+    esperado = sum(len(v) for v in textos.TEXTOS_INSTRUCTIVO.values())
+    for ronda in range(6):
+        carpeta = datos / f"ronda{ronda}"
+        carpeta.mkdir(parents=True)
+        monkeypatch.setenv(config.VAR_CARPETA_DATOS, str(carpeta))
+        c = db.conectar(carpeta / db.NOMBRE_DB)
+        for i in range(4):  # base de una versión anterior (v4): le faltan migraciones
+            c.executescript(f"BEGIN;{db.MIGRACIONES[i]}PRAGMA user_version={i + 1};COMMIT;")
+        c.close()
+        assert _a_la_vez(3, "preparar") == ["ok"] * 3, f"ronda {ronda}"
+        c = sqlite3.connect(carpeta / db.NOMBRE_DB)
+        assert c.execute("SELECT COUNT(*) FROM textos").fetchone()[0] == esperado, f"ronda {ronda}"
+        assert c.execute("PRAGMA user_version").fetchone()[0] == db.VERSION_ESQUEMA
+        c.close()
