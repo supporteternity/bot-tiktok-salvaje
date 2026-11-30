@@ -91,7 +91,7 @@ def test_accesos_directos(tmp_path, monkeypatch):
     assert len(creados) == 2 and all(c.exists() for c in creados)
     if sys.platform != "win32":
         assert plistlib.loads((tmp_path / "Panel del bot.webloc").read_bytes())["URL"] == "http://127.0.0.1:8765"
-        assert f'"{APP_CON_ESPACIOS}/scripts/iniciar_sesion.command"' in (tmp_path / "Iniciar sesión del bot.command").read_text()
+        assert f"exec '{APP_CON_ESPACIOS}/scripts/iniciar_sesion.command'" in (tmp_path / "Iniciar sesión del bot.command").read_text()
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="registro con launchd solo en Mac")
@@ -223,3 +223,44 @@ def test_orden_clave_soporte_crea_la_clave_del_freno_sin_guardarla_en_claro(tmp_
     assert "soporte123" not in (config.carpeta_datos() / ".env").read_text()
     salida = capsys.readouterr().out
     assert "al menos 6" in salida and "no coinciden" in salida
+
+
+# Auditoría #26: rutas con caracteres que el intérprete de órdenes trata aparte. Los espacios (la ruta real tiene
+# «AGENCY MAESTRIA /»), «&», «'» y la ñ ya funcionaban; «$», las comillas invertidas y «"» rompían el de Mac.
+RUTAS_RARAS = ["AGENCY MAESTRIA /BOT TIK TOK", "Begoña & Cía/Bot 'TikTok'", 'a<b>c/d"e', "precio $HOME/bot",
+               "tilde `whoami`/bot", "100% real/bot", "punto y coma; fin/bot"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="acceso directo de Mac")
+@pytest.mark.parametrize("nombre", RUTAS_RARAS)
+def test_acceso_directo_mac_con_rutas_raras_se_ejecuta_de_verdad(tmp_path, monkeypatch, nombre):
+    """Se ejecuta con /bin/sh el acceso directo generado contra un iniciar_sesion.command falso."""
+    import subprocess
+
+    app = tmp_path / "apps" / nombre / "BOT-TIKTOK-APP"
+    (app / "scripts").mkdir(parents=True)
+    falso = app / "scripts" / "iniciar_sesion.command"
+    falso.write_text('#!/bin/sh\necho "OK desde $0"\n', encoding="utf-8")
+    falso.chmod(0o755)
+    escritorio = tmp_path / "escritorio"
+    escritorio.mkdir()
+    monkeypatch.setattr(instalador, "escritorio", lambda: escritorio)
+    instalador.accesos_directos(app)
+    r = subprocess.run(["/bin/sh", str(escritorio / "Iniciar sesión del bot.command")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == f"OK desde {falso}"
+
+
+@pytest.mark.parametrize("nombre", ["Mis Cosas", "Begoña & Cía", "Bot 'TikTok'", "100% real", "50%USERNAME%"])
+def test_acceso_directo_windows_dobla_los_porcentajes(tmp_path, monkeypatch, nombre):
+    """En un .bat, «%» abre una variable (%USERNAME%) aunque vaya entre comillas: se escribe «%%».
+    Sin «call»: call vuelve a expandir los «%» y dobla los «^»; al ser la última línea no hace falta."""
+    monkeypatch.setattr(instalador.sys, "platform", "win32")
+    monkeypatch.setattr(instalador, "escritorio", lambda: tmp_path)
+    app = Path(f"C:/Users/Begoña/{nombre}/BOT-TIKTOK-APP")
+    instalador.accesos_directos(app)
+    linea = (tmp_path / "Iniciar sesión del bot.bat").read_bytes().split(b"\r\n")[2].decode("utf-8")
+    script = str(app / "scripts" / "iniciar_sesion.bat")
+    assert linea == '"' + script.replace("%", "%%") + '"'
+    # Lo que cmd lee de esa línea (en la fase de los «%», «%%» pasa a «%») es la ruta tal cual.
+    assert linea.replace("%%", "%")[1:-1] == script

@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -318,13 +319,17 @@ def accesos_directos(app: Path) -> list[Path]:
         sesion = destino / "Iniciar sesión del bot.bat"
         # cmd lee los .bat con la página de códigos de la consola: con chcp 65001 (primera línea, solo ASCII)
         # la ruta en UTF-8 se lee bien aunque tenga acentos o ñ (p. ej. C:\Users\Begoña).
-        sesion.write_text(f'@echo off\r\nchcp 65001 >nul\r\ncall "{app / "scripts" / "iniciar_sesion.bat"}"\r\n',
-                          encoding="utf-8")
+        # «%» abre una variable aunque vaya entre comillas: se dobla (auditoría #26). Sin «call»: call vuelve a
+        # expandir los «%» y dobla los «^»; al ser la última línea, cmd pasa a ese script y no hace falta volver.
+        ruta_bat = str(app / "scripts" / "iniciar_sesion.bat").replace("%", "%%")
+        sesion.write_text(f'@echo off\r\nchcp 65001 >nul\r\n"{ruta_bat}"\r\n', encoding="utf-8")
     else:
         panel = destino / "Panel del bot.webloc"
         panel.write_bytes(plistlib.dumps({"URL": URL_PANEL}))
         sesion = destino / "Iniciar sesión del bot.command"
-        sesion.write_text(f'#!/bin/bash\nexec "{app / "scripts" / "iniciar_sesion.command"}"\n', encoding="utf-8")
+        # shlex.quote: entre comillas simples, ni «$» ni las comillas invertidas ni «"» se interpretan (auditoría #26).
+        sesion.write_text(f'#!/bin/bash\nexec {shlex.quote(str(app / "scripts" / "iniciar_sesion.command"))}\n',
+                          encoding="utf-8")
         sesion.chmod(0o755)
     creados += [panel, sesion]
     return creados
