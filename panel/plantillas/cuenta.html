@@ -14,6 +14,10 @@
 <div class="aviso aviso-verde" role="status">{{ c.icono('check') }}<div><h2>Sesión guardada</h2>
   <p>El bot está arrancando y comprobando la cuenta. En un minuto verás aquí «Conectada». Si no cambia, recarga la página.</p></div></div>
 {% endif %}
+{% if perfil_ocupado %}
+<div class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<div><h2>No se pudo desconectar</h2>
+  <p>Chrome todavía tenía abierto el perfil del bot, así que la cuenta sigue conectada y el bot sigue trabajando con ella. Espera un minuto y vuelve a intentarlo.</p></div></div>
+{% endif %}
 
 {% if cta.estado == 'conectando' %}
 <section class="tarjeta cuenta-tarjeta tono-azul" aria-labelledby="t-cta">

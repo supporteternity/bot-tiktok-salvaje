@@ -423,6 +423,60 @@ def test_desconectar_aparta_el_perfil_y_deja_la_cuenta_vacia(conn, monkeypatch, 
     assert conn.execute("SELECT modo FROM estado_bot").fetchone()[0] == "sin_cuenta"
 
 
+def test_desconectar_si_chrome_no_suelta_el_perfil_el_bot_vuelve_a_arrancar(conn, monkeypatch):
+    """Auditoría #28: en Windows, si Chrome no suelta el perfil en 20 s, rename lanza PermissionError. Antes el bot
+    se quedaba parado; ahora vuelve a arrancar siempre, la cuenta sigue como estaba y el error se explica."""
+    from datetime import UTC, datetime
+    from pathlib import Path
+
+    from bot import cuenta, instalador, navegador
+
+    llamadas = []
+    monkeypatch.setattr(instalador, "servicio_instalado", lambda _n: True)
+    monkeypatch.setattr(instalador, "parar", lambda n: llamadas.append(("parar", n)))
+    monkeypatch.setattr(instalador, "arrancar", lambda n: llamadas.append(("arrancar", n)))
+    monkeypatch.setattr(navegador, "_perfil_en_uso", lambda _p: True)  # Chrome no lo suelta
+    monkeypatch.setattr(cuenta.time, "sleep", lambda _s: None)
+
+    def rename(self, destino):
+        raise PermissionError(32, "El proceso no tiene acceso al archivo porque está siendo utilizado por otro proceso")
+
+    monkeypatch.setattr(Path, "rename", rename)
+    navegador.carpeta_perfil().mkdir(parents=True, exist_ok=True)
+    config.guardar(conn, "cuenta", "academia")
+    with conn:
+        conn.execute("UPDATE estado_bot SET modo = 'activo' WHERE id = 1")
+    with pytest.raises(Exception) as error:
+        cuenta.desconectar(conn, datetime(2026, 11, 25, 12, 0, tzinfo=UTC))
+    assert llamadas == [("parar", "bot"), ("arrancar", "bot")]
+    assert isinstance(error.value, cuenta.PerfilOcupado) and "vuelve a intentarlo" in str(error.value)
+    assert config.leer(conn, "cuenta") == "academia"  # nada a medias: la cuenta sigue conectada
+    assert conn.execute("SELECT modo FROM estado_bot").fetchone()[0] == "activo"
+
+
+@pytest.mark.parametrize("volver, destino", [("", "/cuenta?error=perfil"), ("ajustes", "/ajustes?cuenta=perfil#cuenta")])
+def test_panel_explica_que_chrome_no_solto_el_perfil(cliente, conn, monkeypatch, volver, destino):
+    """Auditoría #28: el panel no da «Internal Server Error»: vuelve a la página y dice qué pasó.
+    En «Cambiar de cuenta» tampoco abre la ventana de inicio de sesión (el perfil sigue ocupado)."""
+    from bot import cuenta
+
+    llamadas = []
+
+    def desconectar(_c, _a):
+        llamadas.append("desconectar")
+        raise cuenta.PerfilOcupado("Chrome todavía tiene abierto el perfil del bot.")
+
+    monkeypatch.setattr(cuenta, "desconectar", desconectar)
+    monkeypatch.setattr(cuenta, "conectar", lambda: llamadas.append("conectar") or True)
+    config.guardar(conn, "cuenta", "academia")
+    for accion in ("desconectar", "cambiar"):
+        r = cliente.post(f"/cuenta/{accion}", data={"volver": volver}, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == destino, accion
+    assert llamadas == ["desconectar", "desconectar"]
+    html = cliente.get(destino).text
+    assert "No se pudo desconectar" in html and "sigue conectada" in html
+
+
 def test_soporte_quita_un_freno_falso_con_su_clave(cliente, conn):
     from bot.freno import Freno
 

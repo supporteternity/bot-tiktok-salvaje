@@ -27,6 +27,9 @@
   {% if cuenta_listo and cta.estado != 'conectando' %}
   <p class="aviso aviso-verde" role="status">{{ c.icono('check') }}<span><strong>Sesión guardada.</strong> El bot está arrancando y comprobando la cuenta. En un minuto verás aquí «Conectada».</span></p>
   {% endif %}
+  {% if cuenta_perfil_ocupado %}
+  <p class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<span><strong>No se pudo desconectar.</strong> Chrome todavía tenía abierto el perfil del bot, así que la cuenta sigue conectada y el bot sigue trabajando con ella. Espera un minuto y vuelve a intentarlo.</span></p>
+  {% endif %}
 
   {% if cta.estado == 'conectando' %}
   <p><span class="etiqueta tono-azul">Se abrió una ventana de TikTok</span></p>

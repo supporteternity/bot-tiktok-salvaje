@@ -41,23 +41,35 @@ def listo() -> bool:
     return navegador.cerrar_ventana_sesion()
 
 
+class PerfilOcupado(RuntimeError):
+    """Chrome no soltó el perfil del bot a tiempo: no se desconectó nada y el bot vuelve a arrancar con la cuenta."""
+
+
 def desconectar(conn: sqlite3.Connection, ahora: datetime) -> None:
-    """Quita la cuenta: para el bot, aparta el perfil de Chrome (se puede recuperar) y deja la cuenta vacía."""
+    """Quita la cuenta: para el bot, aparta el perfil de Chrome (se puede recuperar) y deja la cuenta vacía.
+    Pase lo que pase, el bot vuelve a arrancar (auditoría #28: si el renombrado fallaba, se quedaba parado)."""
     servicio = instalador.servicio_instalado("bot")
     if servicio:
         instalador.parar("bot")
-    perfil = navegador.carpeta_perfil()
-    for _ in range(40):  # el Chrome del bot tarda unos segundos en soltar el perfil
-        if not navegador._perfil_en_uso(perfil):
-            break
-        time.sleep(0.5)
-    if perfil.exists():
-        perfil.rename(perfil.with_name(f"perfil-desconectado-{ahora:%Y%m%d-%H%M%S}"))
-    config.guardar(conn, "cuenta", "")
-    with conn:
-        conn.execute("UPDATE estado_bot SET modo = 'sin_cuenta', mensaje = 'Falta conectar la cuenta de TikTok' WHERE id = 1")
-        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('cuenta', 'cuenta desconectada desde el panel', ?)",
-                     (iso(ahora),))
-    log.info("Cuenta de TikTok desconectada desde el panel")
-    if servicio:
-        instalador.arrancar("bot")
+    try:
+        perfil = navegador.carpeta_perfil()
+        for _ in range(40):  # el Chrome del bot tarda unos segundos en soltar el perfil
+            if not navegador._perfil_en_uso(perfil):
+                break
+            time.sleep(0.5)
+        if perfil.exists():
+            try:
+                perfil.rename(perfil.with_name(f"perfil-desconectado-{ahora:%Y%m%d-%H%M%S}"))
+            except OSError as e:  # Windows: PermissionError si Chrome aún tiene archivos del perfil abiertos
+                log.warning("No se pudo apartar el perfil de Chrome: %s", e)
+                raise PerfilOcupado("Chrome todavía tiene abierto el perfil del bot, así que la cuenta sigue conectada. "
+                                    "Espera un minuto y vuelve a intentarlo.") from e
+        config.guardar(conn, "cuenta", "")
+        with conn:
+            conn.execute("UPDATE estado_bot SET modo = 'sin_cuenta', mensaje = 'Falta conectar la cuenta de TikTok' WHERE id = 1")
+            conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('cuenta', 'cuenta desconectada desde el panel', ?)",
+                         (iso(ahora),))
+        log.info("Cuenta de TikTok desconectada desde el panel")
+    finally:
+        if servicio:
+            instalador.arrancar("bot")

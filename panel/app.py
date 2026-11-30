@@ -284,6 +284,7 @@ def crear_app() -> FastAPI:
             datos.setdefault("cta", datos_cuenta(conn))
             datos.setdefault("es_mac", sys.platform == "darwin")
             datos.setdefault("cuenta_listo", request.query_params.get("cuenta") == "listo")
+            datos.setdefault("cuenta_perfil_ocupado", request.query_params.get("cuenta") == "perfil")
         fila = conn.execute("SELECT modo, ultimo_latido FROM estado_bot WHERE id = 1").fetchone()
         sin_senal = bool(fila) and (not fila[1] or (ahora() - _fecha(fila[1])).total_seconds() > MIN_SIN_SENAL * 60)
         cabecera = {"modo_bot": ("apagado" if config.leer(conn, "apagado") else fila[0]) if fila else None, "pausado_bot": config.leer(conn, "orden_pausa"),
@@ -651,15 +652,17 @@ def crear_app() -> FastAPI:
             (datetime.fromisoformat(latido) - pulsado).total_seconds() > 45
 
     @app.get("/cuenta", response_class=HTMLResponse)
-    def ver_cuenta(request: Request, listo: int = 0, conn=Depends(conexion)):
+    def ver_cuenta(request: Request, listo: int = 0, error: str = "", conn=Depends(conexion)):
         return pagina(request, "cuenta.html", conn, cta=datos_cuenta(conn), listo=bool(listo),
-                      es_mac=sys.platform == "darwin")
+                      perfil_ocupado=error == "perfil", es_mac=sys.platform == "darwin")
 
-    def _volver(volver: str, listo: bool = False) -> RedirectResponse:
+    def _volver(volver: str, listo: bool = False, perfil_ocupado: bool = False) -> RedirectResponse:
         """Tras una acción de la cuenta, de vuelta a la página desde la que se pulsó (Cuenta o Ajustes)."""
         if volver == "ajustes":
-            return RedirectResponse("/ajustes" + ("?cuenta=listo" if listo else "") + "#cuenta", status_code=303)
-        return RedirectResponse("/cuenta" + ("?listo=1" if listo else ""), status_code=303)
+            extra = "?cuenta=listo" if listo else "?cuenta=perfil" if perfil_ocupado else ""
+            return RedirectResponse("/ajustes" + extra + "#cuenta", status_code=303)
+        extra = "?listo=1" if listo else "?error=perfil" if perfil_ocupado else ""
+        return RedirectResponse("/cuenta" + extra, status_code=303)
 
     @app.post("/cuenta/conectar")
     def cuenta_conectar(volver: str = Form("")):
@@ -675,14 +678,22 @@ def crear_app() -> FastAPI:
 
     @app.post("/cuenta/desconectar")
     def cuenta_desconectar(volver: str = Form(""), conn=Depends(conexion)):
-        """«Cerrar sesión»: el bot deja de usar la cuenta (no trabaja hasta que se conecte una)."""
-        cuenta.desconectar(conn, ahora())
+        """«Cerrar sesión»: el bot deja de usar la cuenta (no trabaja hasta que se conecte una).
+        Si Chrome no suelta el perfil, no cambia nada: se vuelve a la página con el aviso (auditoría #28)."""
+        try:
+            cuenta.desconectar(conn, ahora())
+        except cuenta.PerfilOcupado:
+            return _volver(volver, perfil_ocupado=True)
         return _volver(volver)
 
     @app.post("/cuenta/cambiar")
     def cuenta_cambiar(volver: str = Form(""), conn=Depends(conexion)):
-        """«Cambiar de cuenta»: cierra la sesión actual y abre ya la ventana para entrar con otra."""
-        cuenta.desconectar(conn, ahora())
+        """«Cambiar de cuenta»: cierra la sesión actual y abre ya la ventana para entrar con otra.
+        Si Chrome no suelta el perfil, no se abre la ventana (usaría el mismo perfil, aún ocupado)."""
+        try:
+            cuenta.desconectar(conn, ahora())
+        except cuenta.PerfilOcupado:
+            return _volver(volver, perfil_ocupado=True)
         cuenta.conectar()
         return _volver(volver)
 
