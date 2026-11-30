@@ -187,6 +187,19 @@ def test_las_contrasenas_del_formulario_se_enmascaran():
     assert d == {"correo": "a@b.com", "contrasena": auditoria.OCULTO, "clave_soporte": auditoria.OCULTO, "nombre": "Ana"}
 
 
+def test_un_formulario_multipart_no_deja_la_contrasena_en_la_auditoria(conn, dueno):
+    """Auditoría 29 nov #12: con `multipart/form-data` (curl -F, fetch con FormData) el cuerpo se guardaba entero,
+    sin enmascarar: la contraseña del usuario nuevo quedaba en claro en «auditoria» y en su CSV."""
+    r = dueno.post("/usuarios/nuevo", files={"nombre": (None, "Beto"), "rol": (None, "equipo"),
+                                             "clave": (None, "SecretoBeto9")}, follow_redirects=False)
+    assert r.status_code == 303
+    a = registros(conn, "Crear un usuario")[-1]
+    assert "SecretoBeto9" not in (a["datos"] or "")
+    datos = json.loads(a["datos"])
+    assert datos["clave"] == auditoria.OCULTO and datos["nombre"] == "Beto" and datos["resultado"] == "303"
+    assert "SecretoBeto9" not in dueno.get("/admin/linea.csv").text
+
+
 # ---------------------------------------------------------------- A3 · página de Administración
 
 

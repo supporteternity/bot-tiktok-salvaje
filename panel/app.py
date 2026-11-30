@@ -315,7 +315,7 @@ def crear_app() -> FastAPI:
             antes = auditoria.instantanea(conn)
             respuesta = await siguiente(request)
             nombre, objeto = auditoria.accion(ruta)
-            datos = auditoria.datos_formulario(cuerpo)
+            datos = auditoria.datos_formulario(cuerpo, request.headers.get("content-type", ""))
             datos["resultado"] = str(respuesta.status_code)
             try:
                 auditoria.registrar(conn, ahora(), usuario=u.nombre, usuario_id=u.id, rol=u.rol, accion_=nombre,

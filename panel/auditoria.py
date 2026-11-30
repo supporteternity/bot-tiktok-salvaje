@@ -72,13 +72,21 @@ def accion(ruta: str) -> tuple[str, str | None]:
     return ruta, None
 
 
-def datos_formulario(cuerpo: bytes) -> dict[str, str | list[str]]:
-    """Lo que se envió (formulario normal), con las contraseñas enmascaradas y los textos largos recortados."""
+def datos_formulario(cuerpo: bytes, tipo: str = "") -> dict[str, str | list[str]]:
+    """Lo que se envió, con las contraseñas enmascaradas y los textos largos recortados. Auditoría 29 nov #12: también
+    `multipart/form-data` (antes se guardaba el cuerpo entero, sin enmascarar). Con otro formato (JSON…) no se guarda
+    el contenido, solo el formato."""
+    tipo = (tipo or "").lower()
+    if tipo.startswith("multipart/"):
+        pares = _pares_multipart(cuerpo, tipo)
+    elif not cuerpo or not tipo or tipo.startswith("application/x-www-form-urlencoded"):
+        try:
+            pares = parse_qsl(cuerpo.decode("utf-8", "replace"), keep_blank_values=True)
+        except ValueError:
+            return {}
+    else:
+        return {"formato": tipo.split(";")[0][:100] + " (no se guarda el contenido)"}
     datos: dict[str, str | list[str]] = {}
-    try:
-        pares = parse_qsl(cuerpo.decode("utf-8", "replace"), keep_blank_values=True)
-    except ValueError:
-        return {}
     for clave, valor in pares:
         valor = OCULTO if _SENSIBLE.search(clave) and valor else valor[:MAX_VALOR]
         if clave in datos:
@@ -87,6 +95,27 @@ def datos_formulario(cuerpo: bytes) -> dict[str, str | list[str]]:
         else:
             datos[clave] = valor
     return datos
+
+
+def _pares_multipart(cuerpo: bytes, tipo: str) -> list[tuple[str, str]]:
+    from email.parser import BytesParser
+    from email.policy import HTTP
+
+    try:
+        mensaje = BytesParser(policy=HTTP).parsebytes(b"Content-Type: " + tipo.encode("latin-1", "replace")
+                                                      + b"\r\n\r\n" + cuerpo)
+        pares = []
+        for parte in mensaje.iter_parts():
+            nombre = parte.get_param("name", header="content-disposition")
+            if not nombre:
+                continue
+            if parte.get_filename():
+                pares.append((str(nombre), "[archivo]"))
+            else:
+                pares.append((str(nombre), (parte.get_payload(decode=True) or b"").decode("utf-8", "replace")))
+        return pares
+    except Exception:  # noqa: BLE001 — mal formado: mejor no guardar nada que guardarlo en claro
+        return [("formato", "multipart (no se pudo leer)")]
 
 
 def instantanea(conn: sqlite3.Connection) -> dict[str, str]:
