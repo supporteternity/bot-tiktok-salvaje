@@ -89,3 +89,50 @@ def test_instalar_mac_copia_a_sitio_seguro_desde_descargas(tmp_path):
     assert len(copias) == 1 and (copias[0] / "scripts" / "instalar_mac.command").is_file()
     assert (copias[0] / "MAC" / "INSTALAR.command").is_file()
     assert "carpeta segura" in r.stdout and "Algo ha fallado" in r.stdout and r.returncode == 1
+
+
+def _carpeta_sin_venv(tmp_path: Path) -> tuple[Path, Path, dict]:
+    """La carpeta original (p. ej. en Descargas) tras instalar: el instalador se fue a la copia segura y aquí no hay
+    .venv. uv falso que apunta con qué argumentos y desde qué carpeta lo llaman."""
+    origen = tmp_path / "casa" / "Downloads" / "Begoña & Cía 'bot'" / "BOT-TIKTOK-APP-main"
+    (origen / "scripts").mkdir(parents=True)
+    shutil.copytree(APP / "MAC", origen / "MAC")
+    shutil.copy(APP / "pyproject.toml", origen)
+    shutil.copy(APP / "scripts" / "iniciar_sesion.command", origen / "scripts")
+    anotado = tmp_path / "uv.txt"
+    falsos = tmp_path / "casa" / ".local" / "bin"  # donde lo deja el instalador de uv
+    falsos.mkdir(parents=True)
+    (falsos / "uv").write_text(f'#!/bin/bash\n{{ pwd; echo "$@"; }} > "{anotado}"\n')
+    (falsos / "uv").chmod(0o755)
+    entorno = {**os.environ, "HOME": str(tmp_path / "casa"), "PATH": "/usr/bin:/bin"}
+    return origen, anotado, entorno
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="script de Mac")
+def test_iniciar_sesion_mac_desde_la_carpeta_original_sin_venv_usa_uv(tmp_path):
+    """Auditoría #27: abrir INICIAR-SESION desde la carpeta original (sin .venv) daba «No such file»."""
+    origen, anotado, entorno = _carpeta_sin_venv(tmp_path)
+    r = subprocess.run(["bash", str(origen / "MAC" / "INICIAR-SESION.command")], stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True, env=entorno)
+    assert "No such file" not in r.stderr, r.stderr
+    assert anotado.read_text().splitlines() == [str(origen), "run --frozen --no-dev python -m bot iniciar-sesion"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="script de Mac")
+def test_iniciar_sesion_mac_sin_venv_ni_uv_explica_que_falta_instalar(tmp_path):
+    origen, _, entorno = _carpeta_sin_venv(tmp_path)
+    (tmp_path / "casa" / ".local" / "bin" / "uv").unlink()
+    r = subprocess.run(["bash", str(origen / "scripts" / "iniciar_sesion.command")], stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True, env=entorno)
+    assert r.returncode == 1 and "INSTALAR" in r.stdout and "No such file" not in r.stderr
+
+
+def test_iniciar_sesion_windows_sin_venv_usa_uv():
+    """Auditoría #27 en Windows: mismo arreglo que desinstalar.bat (el .venv si está; si no, uv run)."""
+    bat = (APP / "scripts" / "iniciar_sesion.bat").read_text(encoding="ascii")
+    assert 'cd /d "%~dp0.."' in bat
+    assert 'set "PATH=%USERPROFILE%\\.local\\bin;%PATH%"' in bat
+    assert 'if exist ".venv\\Scripts\\python.exe" (' in bat
+    assert '".venv\\Scripts\\python.exe" -m bot iniciar-sesion' in bat
+    assert "uv run --frozen --no-dev python -m bot iniciar-sesion" in bat
+    assert "where uv" in bat and "INSTALAR" in bat
