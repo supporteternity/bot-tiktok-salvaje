@@ -114,18 +114,20 @@ class Freno:
         cuenta_empresa."""
         with self.conn:
             if clase == "cuenta_empresa":
-                # Auditoría 28 nov: no es un aviso de ritmo (no baja el nivel ni cuenta para los 3 en 7 días). El bot
-                # no sabe escribir en el Centro para empresas: se para en vez de fallar mensaje tras mensaje.
+                # Auditoría 28 nov: no es un aviso de ritmo (no baja el nivel ni cuenta para los 3 en 7 días).
+                # 30 nov: el bot ya trabaja con cuentas de empresa (escena de empresa, ver pantallas/tiktok.py). Este
+                # aviso solo llega si ni así TikTok deja abrir el chat: se para en vez de fallar mensaje tras mensaje.
                 self._evento("cuenta_empresa", detalle, captura, ahora)
-                self._poner_modo("parado_revision", None, "Parado: los mensajes de la cuenta van al Centro para empresas")
+                self._poner_modo("parado_revision", None,
+                                 "Parado: TikTok no deja abrir los mensajes de la cuenta de empresa fuera del Centro para empresas")
                 return Resultado("parado_revision", None, Alerta(
                     "necesita_persona",
-                    r.asunto(r.TE_NECESITA, "Te necesita: la cuenta es de empresa y el bot no puede escribir mensajes"),
-                    "Al abrir un mensaje privado, TikTok llevó al bot al «Centro para empresas». Eso pasa con las "
-                    "cuentas de empresa: los mensajes privados se escriben ahí y el bot todavía no sabe hacerlo. "
-                    "Para no hacer nada a ciegas, el bot se paró.\n\n"
+                    r.asunto(r.TE_NECESITA, "Te necesita: TikTok no deja al bot escribir mensajes con la cuenta de empresa"),
+                    "La cuenta es de empresa y el bot abre los mensajes privados por la vía para cuentas de empresa. "
+                    "Esta vez TikTok no lo dejó: llevó al bot al «Centro para empresas», donde el bot no escribe. "
+                    "Para no hacer nada a ciegas, el bot se paró y no repetirá ningún mensaje.\n\n"
                     "Qué tienes que hacer:\n"
-                    "1. Escribe a soporte: hay que adaptar el bot a este tipo de cuenta.\n"
+                    "1. Escribe a soporte y reenvíales este correo (lleva la captura que necesitan).\n"
                     "2. No pulses «Reanudar» hasta que soporte te lo diga: el bot se volvería a parar en el primer "
                     f"mensaje privado.{_con_captura(captura)}{r.tecnico(detalle)}", captura))
 

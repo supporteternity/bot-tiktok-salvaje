@@ -61,6 +61,9 @@ class FalsoTikTok:
     publicado: int = 1_763_900_000  # createTime de los reels
     aviso: str | None = None  # texto de un aviso (toast) que aparece en todas las páginas
     empresa: bool = False  # cuenta de empresa: los mensajes llevan al Centro para empresas (/business-suite)
+    # 30 nov: con cuenta de empresa, /messages CON la escena de empresa (scene=business) enseña el chat de siempre;
+    # con esto a True, tampoco (lleva al Centro para empresas igual): el bot tiene que parar.
+    escena_bloqueada: bool = False
     # Bandeja (D66): quien escribió sin seguirse (usuario → su mensaje) sale en «Solicitudes de mensajes".
     solicitudes: dict[str, str] = field(default_factory=dict)
     bandeja_lenta_ms: int = 0  # como la real: la lista sale primero vacía (barras grises) y se rellena después
@@ -121,7 +124,7 @@ class FalsoTikTok:
             ruta.fulfill(content_type="text/html", body=self._studio())
         elif camino == "/api/comment/list":
             ruta.fulfill(json=self._api_comentarios(q.get("aweme_id", ""), int(q.get("cursor", 0))))
-        elif camino == "/messages" and self.empresa:
+        elif camino == "/messages" and self.empresa and (q.get("scene") != "business" or self.escena_bloqueada):
             # Cuenta de empresa: la página de mensajes lleva (desde el navegador, con un momento) al Centro para empresas.
             ruta.fulfill(content_type="text/html", body=self._pagina(
                 "<script>setTimeout(() => location.replace('/business-suite/messages'), 300);</script>"))

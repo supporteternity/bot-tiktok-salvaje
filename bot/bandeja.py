@@ -55,6 +55,8 @@ class LectorBandeja:
         """Devuelve cuántos chats abrió."""
         cfg = config.leer_todo(self.conn)
         chats = self.pantallas.leer_bandeja()
+        if chats is None:  # no se pudo leer (cuenta de empresa, 30 nov): NO es una bandeja vacía; no se apunta nada
+            return 0
         guardados = {f["conv_id"]: f for f in self.conn.execute("SELECT * FROM conversaciones")}
         if not guardados:  # primera vez: se apunta cómo está todo y no se contesta lo de antes
             with self.conn:
@@ -167,6 +169,8 @@ class LectorBandeja:
         """Devuelve cuántas bienvenidas dejó en cola."""
         cfg = config.leer_todo(self.conn)
         usuarios = self.pantallas.seguidores_nuevos()
+        if usuarios is None:  # no se pudo leer (cuenta de empresa, 30 nov): no se apunta nada
+            return 0
         primera = self.conn.execute("SELECT 1 FROM seguidores LIMIT 1").fetchone() is None
         if primera:
             with self.conn:

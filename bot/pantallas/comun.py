@@ -34,6 +34,9 @@ class Contexto:
     asentar_ms: int = 5_000
     atajo: Any = None  # chat.Atajo: si el enlace directo al chat funciona (lo comparten todas las pantallas)
     acepto_solicitud: bool = False  # al ir a escribir, se aceptó una solicitud de mensajes (es otra acción)
+    # Cuenta de empresa (30 nov): chats y bandeja con la escena de empresa; nunca el botón «Mensaje» del perfil.
+    empresa: bool = False
+    ids: dict = field(default_factory=dict)  # @usuario → número interno leído de su perfil (cuenta de empresa)
 
     @property
     def pagina(self) -> Page:

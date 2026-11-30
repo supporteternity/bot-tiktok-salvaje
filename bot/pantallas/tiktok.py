@@ -4,21 +4,33 @@
   cerrada, lanza AvisoTikTok y el bucle frena. Nunca se resuelve nada solo.
 - En `modo_prueba` (simulado=True) se hace todo menos pulsar enviar/publicar.
 - La cuenta propia y la velocidad de tecleo se leen de `config` en cada llamada (el panel puede cambiarlas).
+- Cuenta de empresa (30 nov, la del cliente lo es): la primera vez que TikTok lleva al bot al «Centro para empresas»
+  se apunta (`cuenta_empresa` en config + evento con captura) y se repite lo que se estaba haciendo con la escena de
+  empresa (ver chat.py). Solo si ni así se puede escribir un privado, el aviso sube y el bot para. La bandeja y los
+  seguidores, si con cuenta de empresa no se pueden leer, se saltan (con un evento) sin parar al bot.
 """
 
 from __future__ import annotations
 
+import logging
 import random
 import sqlite3
 import time
+from datetime import UTC, datetime
+from urllib.parse import urlparse
 
 from playwright.sync_api import Error as ErrorPlaywright
 
 from bot import config, vigilante
-from bot.pantallas import InfoPerfil, ResultadoEnvio, ResultadoFijado, ResultadoRespuesta, vigia
+from bot.pantallas import AvisoTikTok, ErrorPantalla, InfoPerfil, ResultadoEnvio, ResultadoFijado, ResultadoRespuesta, vigia
 from bot.pantallas import bandeja, chat, perfil, reel, studio_comentarios
 from bot.pantallas.comun import Contexto
-from bot.selectores import URL_EN_BLANCO, URL_MENSAJES, URL_STUDIO_COMENTARIOS, sel, url_perfil
+from bot.selectores import (RUTA_CENTRO_EMPRESAS, URL_BASE, URL_EN_BLANCO, URL_STUDIO_COMENTARIOS, sel, url_mensajes,
+                            url_perfil)
+
+log = logging.getLogger("bot.pantallas.tiktok")
+
+REINTENTAR_LECTURA_EMPRESA_S = 6 * 3600  # cuenta de empresa: bandeja/seguidores bloqueados → otro intento a las 6 h
 
 
 class NavegadorCerrado(BaseException):
@@ -33,6 +45,12 @@ class PantallasTikTok:
         self.esperas = esperas  # carga_ms / elemento_ms / verificar_ms (los tests las acortan)
         self.atajo = chat.Atajo()  # enlace directo al chat: se recuerda mientras el bot está abierto
         self.acepto_solicitud = False  # el último enviar_dm aceptó una solicitud de mensajes (auditoría 28 nov)
+        self.ids_empresa: dict[str, str] = {}  # cuenta de empresa: @usuario → número interno (leído del perfil)
+        # Cuenta de empresa: lecturas (bandeja / seguidores) que TikTok no deja hacer → hasta cuándo no se reintentan.
+        # Sin esto, cada 4–8 min se volvía a abrir la página, el vigía guardaba otra captura (~240 al día) y se
+        # visitaba TikTok para nada (auditoría 30 nov, M1). El evento sale una vez por lectura y arranque.
+        self._lectura_bloqueada: dict[str, float] = {}
+        self._lectura_avisada: set[str] = set()
         # Pestaña caída (la «carita triste» de Chrome, p. ej. sin memoria tras días abierta): Playwright solo lo
         # avisa con este evento; `is_closed()` sigue diciendo que está abierta y todo falla para siempre.
         self.caida = False
@@ -64,7 +82,70 @@ class PantallasTikTok:
         cuenta = (config.leer(self.conn, "cuenta") or "").strip().lstrip("@")
         tecleo = tuple(config.leer(self.conn, "velocidad_tecleo_ms"))
         return Contexto(nav=self.nav, cuenta=cuenta, revisar=lambda: self._revisar(cuenta),
-                        tecleo_ms=tecleo, rng=self.rng, atajo=self.atajo, **self.esperas)
+                        tecleo_ms=tecleo, rng=self.rng, atajo=self.atajo, empresa=self.es_empresa(),
+                        ids=self.ids_empresa, **self.esperas)
+
+    # ------------------------------------------------------------ cuenta de empresa (30 nov)
+
+    def es_empresa(self) -> bool:
+        return bool(config.leer(self.conn, "cuenta_empresa"))
+
+    def _marcar_empresa(self, detalle: str, captura: str | None = None) -> None:
+        """Apunta que la cuenta es de empresa (una vez): config + evento con captura del Centro para empresas (sirve
+        para calibrar la vía de empresa con la cuenta real)."""
+        if self.es_empresa():
+            return
+        if captura is None:
+            try:
+                captura = str(self.nav.captura("centro-empresas-detectado")[0])
+            except Exception as e:  # noqa: BLE001 — sin captura también se apunta
+                log.warning("No se pudo guardar la captura: %s", e)
+        config.guardar(self.conn, "cuenta_empresa", True)
+        log.warning("Cuenta de empresa: desde ahora los chats se abren con la escena de empresa (%s)", detalle)
+        with self.conn:
+            self.conn.execute("INSERT INTO eventos (tipo, detalle, captura, creado_en) VALUES "
+                              "('cuenta_empresa_detectada', ?, ?, ?)",
+                              (detalle, captura, datetime.now(UTC).isoformat(timespec="seconds")))
+
+    def _con_empresa(self, hacer):
+        """Hace `hacer(ctx)`. Si TikTok lleva al Centro para empresas y la cuenta aún no constaba como de empresa, lo
+        apunta y lo repite UNA vez con la escena de empresa. Nunca se repite si ya se pulsó enviar (`tras_enviar`):
+        no se sabe si salió. Con la cuenta ya marcada, el aviso sube tal cual (la vía de empresa tampoco sirve)."""
+        ctx = self.contexto()
+        try:
+            return hacer(ctx)
+        except AvisoTikTok as e:
+            if e.clase != "cuenta_empresa" or ctx.empresa:
+                raise
+            self._marcar_empresa(e.detalle, e.captura)
+            if getattr(e, "tras_enviar", False):
+                raise
+            log.info("Se repite con la escena de empresa")
+        return hacer(self.contexto())
+
+    def _lectura(self, hacer, que: str):
+        """Bandeja y seguidores con cuenta de empresa: si ni con la escena de empresa se pueden abrir, no es motivo
+        para parar al bot (lo importante, los privados, va aparte): se salta la lectura y se apunta una vez.
+        Devuelve None (no `[]`): una lectura que no se pudo hacer no es una bandeja vacía. Si se tomara por vacía, la
+        primera vez se apuntaría «bandeja vacía» y, el día que se pudiera leer, todo lo antiguo parecería nuevo
+        (respuestas a chats viejos y bienvenidas a todos los seguidores)."""
+        if time.monotonic() < self._lectura_bloqueada.get(que, 0):
+            return None
+        try:
+            return self._con_empresa(hacer)
+        except AvisoTikTok as e:
+            if e.clase != "cuenta_empresa":
+                raise
+            self._lectura_bloqueada[que] = time.monotonic() + REINTENTAR_LECTURA_EMPRESA_S
+            if que not in self._lectura_avisada:
+                self._lectura_avisada.add(que)
+                log.warning("Cuenta de empresa: TikTok no deja leer %s fuera del Centro para empresas; se salta", que)
+                with self.conn:
+                    self.conn.execute(
+                        "INSERT INTO eventos (tipo, detalle, captura, creado_en) VALUES ('bandeja_empresa', ?, ?, ?)",
+                        (f"Con la cuenta de empresa no se puede leer {que}: {e.detalle}", e.captura,
+                         datetime.now(UTC).isoformat(timespec="seconds")))
+            return None
 
     def _revisar(self, cuenta: str) -> None:
         """El vigía tras cada paso. Cada paso es también un toque para el vigilante de cuelgues (D68): una lectura
@@ -79,24 +160,32 @@ class PantallasTikTok:
 
     def enviar_dm(self, usuario: str, texto: str, simulado: bool, solo_si_nuevo: bool = False,
                   user_id: str | None = None) -> ResultadoEnvio:
-        ctx = self.contexto()
         self.acepto_solicitud = False
-        try:
-            return chat.enviar(ctx, usuario, texto, simulado, solo_si_nuevo, user_id=user_id)
-        finally:
-            self.acepto_solicitud = ctx.acepto_solicitud
+
+        def una_vez(ctx: Contexto) -> ResultadoEnvio:
+            try:
+                return chat.enviar(ctx, usuario, texto, simulado, solo_si_nuevo, user_id=user_id)
+            finally:  # se acumula: si el primer intento aceptó una solicitud y se repite, sigue contando
+                self.acepto_solicitud |= ctx.acepto_solicitud
+
+        return self._con_empresa(una_vez)
 
     def leer_bandeja(self):
-        return bandeja.leer_lista(self.contexto())
+        return self._lectura(bandeja.leer_lista, "la bandeja de mensajes")
 
     def leer_chat(self, chat_en_lista, aceptar: bool):
-        return bandeja.leer_chat(self.contexto(), chat_en_lista, aceptar)
+        try:
+            return self._con_empresa(lambda ctx: bandeja.leer_chat(ctx, chat_en_lista, aceptar))
+        except AvisoTikTok as e:
+            if e.clase != "cuenta_empresa":
+                raise
+            raise ErrorPantalla(f"Con la cuenta de empresa no se pudo abrir la conversación: {e.detalle}", e.captura) from e
 
-    def seguidores_nuevos(self) -> list[str]:
-        return bandeja.seguidores_nuevos(self.contexto())
+    def seguidores_nuevos(self) -> list[str] | None:
+        return self._lectura(bandeja.seguidores_nuevos, "los seguidores nuevos")
 
     def dm_ya_enviado(self, usuario: str, user_id: str | None = None) -> bool | None:
-        return chat.ya_enviado(self.contexto(), usuario, user_id=user_id)
+        return self._con_empresa(lambda ctx: chat.ya_enviado(ctx, usuario, user_id=user_id))
 
     def responder(self, reel_id: str, comentario_id: str, texto: str, simulado: bool) -> ResultadoRespuesta:
         fila = self.conn.execute(
@@ -121,9 +210,21 @@ class PantallasTikTok:
         Captcha y avisos siguen lanzando AvisoTikTok; «sin sesión» no, porque es justo lo que se pregunta."""
         self._vivo()
         pagina = self.nav.pagina
-        pagina.goto(URL_MENSAJES, wait_until="domcontentloaded", timeout=self.esperas.get("carga_ms", 20_000))
+        carga = self.esperas.get("carga_ms", 20_000)
+        pagina.goto(url_mensajes(self.es_empresa()), wait_until="domcontentloaded", timeout=carga)
         pagina.wait_for_timeout(2_000)
-        html = pagina.content()
+        if urlparse(pagina.url).path.startswith(RUTA_CENTRO_EMPRESAS):
+            # Cuenta de empresa (30 nov): TikTok lleva los mensajes al Centro para empresas. No es un aviso: se apunta
+            # y la sesión se mira en el perfil propio (página normal que trae el JSON con la cuenta iniciada).
+            self._marcar_empresa(f"Al comprobar la sesión, TikTok llevó a {pagina.url}")
+            cuenta = (config.leer(self.conn, "cuenta") or "").strip().lstrip("@")
+            pagina.goto(url_perfil(cuenta) if cuenta else URL_BASE, wait_until="domcontentloaded", timeout=carga)
+            pagina.wait_for_timeout(2_000)
+        try:
+            html = pagina.content()
+        except ErrorPlaywright:  # «la página está navegando» (p. ej. una redirección tardía): se espera y otra vez
+            pagina.wait_for_timeout(1_500)
+            html = pagina.content()
         aviso = vigia.analizar(html, pagina.url, "")
         if aviso is not None and aviso[0] != "sesion_cerrada":
             vigia.revisar(self.nav, "")
@@ -147,15 +248,22 @@ class PantallasTikTok:
             return False, "falta la cuenta propia en Ajustes"
         fallos: list[str] = []
 
-        def mirar(url: str, nombres: tuple[str, ...]) -> None:
-            ctx.ir(url)
+        def mirar(url: str, nombres: tuple[str, ...], c: Contexto = ctx) -> None:
+            vistos: list[str] = []
+            c.ir(url)
             for nombre in nombres:
-                if not ctx.aparece(ctx.loc(sel(nombre)), ctx.elemento_ms):
-                    fallos.append(f"{nombre} ({url})")
-            ctx.revisar()  # p. ej. TikTok llevó al Centro para empresas mientras se esperaba (D65)
+                if not c.aparece(c.loc(sel(nombre)), c.elemento_ms):
+                    vistos.append(f"{nombre} ({url})")
+            c.revisar()  # p. ej. TikTok llevó al Centro para empresas mientras se esperaba (D65)
+            fallos.extend(vistos)  # solo si no hubo aviso: un intento que acabó en el Centro para empresas no cuenta
 
         mirar(url_perfil(ctx.cuenta), ("perfil_pagina", "icono_perfil_propio"))
-        mirar(URL_MENSAJES, ("icono_mensajes", "chat_conversacion"))
+        try:  # cuenta de empresa (30 nov): la bandeja, con la escena de empresa
+            self._con_empresa(lambda c: mirar(url_mensajes(c.empresa), ("icono_mensajes", "chat_conversacion"), c))
+        except AvisoTikTok as e:
+            if e.clase != "cuenta_empresa":
+                raise
+            fallos.append("mensajes (cuenta de empresa: TikTok lleva al Centro para empresas)")
         # Studio y no la página del vídeo: abrir los comentarios del vídeo hace salir un captcha (25 nov).
         if self.conn.execute("SELECT 1 FROM reels WHERE activo = 1 LIMIT 1").fetchone():
             mirar(URL_STUDIO_COMENTARIOS, ("studio_lista_comentarios", "studio_comentario"))

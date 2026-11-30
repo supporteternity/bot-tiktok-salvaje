@@ -72,6 +72,9 @@ DEFAULTS: dict[str, Any] = {
     "reponer_pendiente": False,
     "orden_pausa": False,
     "apagado": False,  # «Apagar el bot» en el panel: no abre Chrome ni escribe; sigue así tras reiniciar
+    # 30 nov: la cuenta es de empresa (TikTok llevó al bot al Centro para empresas). Lo apunta el propio bot; con él,
+    # chats y bandeja se abren con la escena de empresa (selectores.ESCENA_EMPRESA).
+    "cuenta_empresa": False,
     # D28: el comentario fijado lo pone la persona a mano. Fijarlo abre la página del vídeo y TikTok saca un captcha.
     "fijado_auto": False,
     # §17 · instructivo del cliente

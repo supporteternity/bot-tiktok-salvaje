@@ -52,7 +52,8 @@ class AvisoTikTok(Exception):
     """TikTok muestra un aviso, captcha, verificación o cierra la sesión (lo detecta el vigía).
 
     `clase`: demasiado_rapido | restringido | desconocido | captcha | verificacion | sesion_cerrada |
-    cuenta_empresa (los privados se abren en el Centro para empresas: el bot no sabe escribir ahí) |
+    cuenta_empresa (TikTok llevó al Centro para empresas; PantallasTikTok repite con la escena de empresa y
+    solo sube si ni así se puede) |
     aviso_chat (aviso rojo desconocido bajo nuestro mensaje: se para y espera a una persona, D67)
     """
 
@@ -80,14 +81,16 @@ class Pantallas(Protocol):
         `solo_si_nuevo` (D36): si ya hay mensajes nuestros en el chat no escribe nada y devuelve «ya_hablado».
         `user_id`: número interno de TikTok, si se sabe: el chat se abre con el enlace directo (auditoría 28 nov)."""
 
-    def leer_bandeja(self) -> list[ChatEnLista]:
-        """Lista de conversaciones (y solicitudes de mensajes), sin abrir ninguna (§17 D37)."""
+    def leer_bandeja(self) -> list[ChatEnLista] | None:
+        """Lista de conversaciones (y solicitudes de mensajes), sin abrir ninguna (§17 D37). None = no se pudo leer
+        (cuenta de empresa que TikTok no deja abrir fuera del Centro): NO es una bandeja vacía."""
 
     def leer_chat(self, chat: ChatEnLista, aceptar: bool) -> ChatLeido:
         """Abre esa conversación y lee sus mensajes. Si es una solicitud y `aceptar`, la acepta."""
 
-    def seguidores_nuevos(self) -> list[str]:
-        """@usuarios del apartado «Seguidores» de las notificaciones, del más nuevo al más viejo (§17 D40)."""
+    def seguidores_nuevos(self) -> list[str] | None:
+        """@usuarios del apartado «Seguidores» de las notificaciones, del más nuevo al más viejo (§17 D40).
+        None = no se pudo leer (como en `leer_bandeja`)."""
 
     def dm_ya_enviado(self, usuario: str, user_id: str | None = None) -> bool | None:
         """Tras un corte en `dm_enviando`: ¿hay ya un mensaje nuestro en ese chat? None = no se puede comprobar;

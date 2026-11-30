@@ -11,7 +11,7 @@ from bot import config, navegador
 from bot.pantallas import AvisoTikTok, ErrorPantalla
 from bot.pantallas.tiktok import PantallasTikTok
 from falso_tiktok import Comentario, FalsoTikTok, Persona
-from conftest import meter_comentario
+from conftest import AHORA, meter_comentario
 
 hay_chrome = instalador_bot.hay_chrome()  # Mac, Windows (Program Files / LOCALAPPDATA) y Linux
 pytestmark = pytest.mark.skipif(not hay_chrome, reason="Chrome no está instalado")
@@ -440,24 +440,114 @@ def test_un_acierto_reinicia_la_cuenta_de_fallos(tt, falso):
     assert len(_directos(falso, "906")) == 4
 
 
-# ------------------------------------------------------------------ cuenta de empresa (auditoría 28 nov)
+# ------------------------------------------------------------------ cuenta de empresa (30 nov: la del cliente lo es)
 
 
-def test_cuenta_de_empresa_para_sin_escribir(tt, falso):
-    """Con cuenta de empresa, TikTok lleva los mensajes al «Centro para empresas». El bot no sabe escribir ahí:
-    para y avisa (no se queda dando vueltas ni lo cuenta como un fallo cualquiera)."""
+def _eventos(conn, tipo):
+    return conn.execute("SELECT detalle FROM eventos WHERE tipo = ?", (tipo,)).fetchall()
+
+
+def _sin_escena(falso):
+    """Visitas a /messages SIN la escena de empresa (con cuenta de empresa llevan al Centro para empresas)."""
+    return [u for u in falso.visitas if "/messages" in u and "scene=business" not in u]
+
+
+def test_cuenta_de_empresa_se_detecta_y_envia_por_la_escena_de_empresa(tt, falso, conn):
+    """Antes el bot se paraba. Ahora apunta que la cuenta es de empresa (una vez, con evento) y repite con la escena
+    de empresa: el mensaje sale y se comprueba como siempre."""
     falso.empresa = True
-    with pytest.raises(AvisoTikTok) as e:
-        tt.enviar_dm("ana", "Hola", simulado=False)
-    assert e.value.clase == "cuenta_empresa" and e.value.sin_enviar is True
+    assert tt.enviar_dm("ana", "Hola Ana", simulado=False, user_id="111") == "enviado"
+    assert falso.personas["ana"].guardados == ["Hola Ana"] and len(falso.enviados) == 1
+    assert config.leer(conn, "cuenta_empresa") is True
+    assert len(_eventos(conn, "cuenta_empresa_detectada")) == 1
+    assert any("scene=business&u=111" in u for u in falso.visitas)
+
+
+def test_cuenta_de_empresa_ya_conocida_va_directa_por_la_escena(tt, falso, conn):
+    falso.empresa = True
+    config.guardar(conn, "cuenta_empresa", True)
+    assert tt.enviar_dm("ana", "Hola Ana", simulado=False, user_id="111") == "enviado"
+    assert _sin_escena(falso) == []
+
+
+def test_cuenta_de_empresa_sin_numero_lo_lee_del_perfil_y_no_pulsa_mensaje(tt, falso, conn):
+    """Sin número interno (ficha «u:usuario») se lee del perfil; nunca se pulsa «Mensaje» (lleva al Centro)."""
+    falso.empresa = True
+    config.guardar(conn, "cuenta_empresa", True)
+    assert tt.enviar_dm("ana", "Hola Ana", simulado=False, user_id="u:ana") == "enviado"
+    assert not any("desde=perfil" in u for u in falso.visitas)
+    assert _sin_escena(falso) == []
+    # El número se recuerda: el segundo mensaje no vuelve a abrir el perfil.
+    perfiles = sum(1 for u in falso.visitas if u.rstrip("/").endswith("/@ana"))
+    assert tt.enviar_dm("ana", "Otra vez", simulado=True, user_id="u:ana") == "enviado"
+    assert sum(1 for u in falso.visitas if u.rstrip("/").endswith("/@ana")) == perfiles
+
+
+def test_cuenta_de_empresa_en_modo_de_prueba_no_envia(tt, falso):
+    falso.empresa = True
+    assert tt.enviar_dm("ana", "Hola Ana", simulado=True, user_id="111") == "enviado"
     assert falso.enviados == []
 
 
-def test_cuenta_de_empresa_tambien_por_el_enlace_directo(tt, falso):
+def test_cuenta_de_empresa_chat_nuevo_con_cabecera_vacia(tt, falso, conn):
     falso.empresa = True
+    config.guardar(conn, "cuenta_empresa", True)
+    assert tt.enviar_dm("nueva", "Hola", simulado=False, user_id="666") == "enviado"
+    assert falso.personas["nueva"].guardados == ["Hola"]
+
+
+def test_cuenta_de_empresa_chat_de_otra_persona_no_escribe(tt, falso, conn):
+    falso.empresa = True
+    config.guardar(conn, "cuenta_empresa", True)
+    with pytest.raises(ErrorPantalla):
+        tt.enviar_dm("directo_raro", "Hola", simulado=False, user_id="906")
+    assert falso.enviados == []
+
+
+def test_cuenta_de_empresa_primer_mensaje_sin_cabecera_ni_seleccion_cuenta_como_enviado(tt, falso, conn):
+    """Auditoría 30 nov (M2): tras el primer mensaje, la cabecera sigue en «@» y la lista no marca nada. Antes salía
+    «dudoso» (contaba como «no llegó» y diez seguidos pausaban los privados)."""
+    falso.empresa = True
+    config.guardar(conn, "cuenta_empresa", True)
+    falso.personas["nueva"].sin_seleccion = True
+    assert tt.enviar_dm("nueva", "Hola", simulado=False, user_id="666") == "enviado"
+    assert falso.personas["nueva"].guardados == ["Hola"]
+
+
+def test_cuenta_de_empresa_sin_bandeja_no_se_reintenta_enseguida(tt, falso, conn):
+    """Auditoría 30 nov (M1): sin esto, cada 4–8 min otra visita a TikTok y otra captura (~240 al día)."""
+    falso.empresa = falso.escena_bloqueada = True
+    assert tt.leer_bandeja() is None
+    visitas = len(falso.visitas)
+    assert tt.leer_bandeja() is None and len(falso.visitas) == visitas
+
+
+def test_cuenta_de_empresa_mensajes_cerrados(tt, falso, conn):
+    falso.empresa = True
+    config.guardar(conn, "cuenta_empresa", True)
+    assert tt.enviar_dm("cerrada", "Hola", simulado=False, user_id="222") == "cerrado"
+
+
+def test_cuenta_de_empresa_sin_escena_para_sin_escribir(tt, falso, conn):
+    """Si ni con la escena de empresa TikTok deja abrir el chat, el bot para y avisa (no escribe a ciegas)."""
+    falso.empresa = falso.escena_bloqueada = True
     with pytest.raises(AvisoTikTok) as e:
-        tt.dm_ya_enviado("vieja", user_id="555")
-    assert e.value.clase == "cuenta_empresa"
+        tt.enviar_dm("ana", "Hola", simulado=False, user_id="111")
+    assert e.value.clase == "cuenta_empresa" and e.value.sin_enviar is True
+    assert falso.enviados == []
+    assert config.leer(conn, "cuenta_empresa") is True
+
+
+def test_cuenta_de_empresa_comprobar_un_envio(tt, falso):
+    falso.empresa = True
+    assert tt.dm_ya_enviado("vieja", user_id="555") is True
+
+
+def test_cuenta_de_empresa_la_sesion_se_mira_en_el_perfil(tt, falso, conn):
+    """Antes «no dejaba entrar»: al comprobar la sesión, /messages llevaba al Centro para empresas y el bot paraba."""
+    falso.empresa = True
+    assert tt.cuenta_en_sesion() == "academia"
+    assert config.leer(conn, "cuenta_empresa") is True
 
 
 # ------------------------------------------------------------------ D65: avisos desconocidos y avisos que salen tarde
@@ -507,21 +597,46 @@ def test_aviso_desconocido_al_reabrir_el_chat(tt, falso):
     assert e.value.clase == "aviso_chat"
 
 
-# ------------------------------------------------------------------ D65: cuenta de empresa en todas las pantallas
+# ------------------------------------------------------------------ cuenta de empresa en la bandeja y la revisión diaria
 
 
-def test_cuenta_de_empresa_al_leer_la_bandeja(tt, falso):
+def test_cuenta_de_empresa_lee_la_bandeja_por_la_escena(tt, falso, conn):
     falso.empresa = True
-    with pytest.raises(AvisoTikTok) as e:
-        tt.leer_bandeja()
-    assert e.value.clase == "cuenta_empresa"
+    chats = tt.leer_bandeja()
+    assert {c.nombre for c in chats} >= {"Ana López"}
+    assert config.leer(conn, "cuenta_empresa") is True
 
 
-def test_cuenta_de_empresa_en_la_revision_diaria(tt, falso):
+def test_cuenta_de_empresa_sin_bandeja_se_salta_sin_parar(tt, falso, conn):
+    """Si ni con la escena se puede leer la bandeja, no se para al bot: se salta y se apunta UNA vez."""
+    falso.empresa = falso.escena_bloqueada = True
+    assert tt.leer_bandeja() is None  # None: «no se pudo leer», que no es lo mismo que una bandeja vacía
+    assert tt.leer_bandeja() is None
+    assert len(_eventos(conn, "bandeja_empresa")) == 1
+
+
+def test_cuenta_de_empresa_bandeja_sin_leer_no_se_apunta_como_vacia(tt, falso, conn):
+    """Revisión 30 nov: si la primera lectura no se pudo hacer y se tomaba por vacía, el día que se pudiera leer todo
+    lo antiguo parecía nuevo (respuestas a chats viejos, bienvenidas a todos los seguidores)."""
+    from bot.bandeja import LectorBandeja
+    falso.empresa = falso.escena_bloqueada = True
+    lector = LectorBandeja(conn, tt)
+    assert lector.leer(AHORA) == 0 and lector.leer_seguidores(AHORA) == 0
+    assert conn.execute("SELECT COUNT(*) FROM conversaciones").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM seguidores").fetchone()[0] == 0
+
+
+def test_cuenta_de_empresa_en_la_revision_diaria(tt, falso, conn):
     falso.empresa = True
-    with pytest.raises(AvisoTikTok) as e:
-        tt.autoprueba()
-    assert e.value.clase == "cuenta_empresa"
+    ok, detalle = tt.autoprueba()
+    assert ok, detalle
+    assert config.leer(conn, "cuenta_empresa") is True
+
+
+def test_cuenta_de_empresa_sin_escena_en_la_revision_diaria(tt, falso):
+    falso.empresa = falso.escena_bloqueada = True
+    ok, detalle = tt.autoprueba()
+    assert not ok and "cuenta de empresa" in detalle and "icono_mensajes" not in detalle
 
 
 # ------------------------------------------------------------------ D66: bandeja que carga despacio (TikTok real, 28 nov)

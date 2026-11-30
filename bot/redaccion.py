@@ -22,7 +22,7 @@ AVISOS = {
     "desconocido": "un aviso que el bot no reconoce",
     "captcha": "un captcha (la prueba de «no soy un robot»)",
     "verificacion": "verificar la cuenta",
-    "cuenta_empresa": "el «Centro para empresas» al abrir un mensaje privado",
+    "cuenta_empresa": "el «Centro para empresas» al abrir un mensaje privado, también por la vía para cuentas de empresa",
     "aviso_chat": "un aviso que el bot no conoce debajo de un mensaje privado",
 }
 

@@ -12,6 +12,7 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 from playwright.sync_api import BrowserContext, Error as ErrorPlaywright, Page, Playwright, sync_playwright
 
@@ -49,12 +50,13 @@ def carpeta_perfil() -> Path:
 
 
 # Mensajes, nombres y fotos de los chats (selectores P4 y P7), borrosos durante la captura (auditoría 29 nov #13).
-_OCULTAR_CHATS = """() => {
+_OCULTAR_CHATS = """(todo) => {
   const s = document.createElement('style');
   s.setAttribute('data-bot-privado', '');
-  s.textContent = '[data-e2e^="dm-new-"], [data-e2e^="chat-"], [data-e2e*="conversation"] ' +
+  s.textContent = todo ? 'body { filter: blur(12px) !important; }' :
+                  '[data-e2e^="dm-new-"], [data-e2e^="chat-"], [data-e2e*="conversation"] ' +
                   '{ filter: blur(10px) !important; }';
-  document.head.appendChild(s);
+  (document.head || document.documentElement).appendChild(s);
 }"""
 
 
@@ -188,7 +190,9 @@ class Navegador:
             return png, html
         # Auditoría 29 nov #13: en un chat o en la bandeja, los mensajes y nombres pueden llevar el teléfono de un lead,
         # y la captura se adjunta al correo de alerta. Se capturan borrosos y el HTML (con todo el texto) no se guarda.
-        self.pagina.evaluate(_OCULTAR_CHATS)
+        # Centro para empresas (cuenta de empresa, 30 nov): otra aplicación cuyos selectores no se conocen → borrosa
+        # entera (la captura del aviso se adjunta al correo).
+        self.pagina.evaluate(_OCULTAR_CHATS, urlparse(self.pagina.url or "").path.startswith("/business-suite"))
         try:
             self.pagina.screenshot(path=str(png))
         finally:

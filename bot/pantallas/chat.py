@@ -5,7 +5,10 @@ Auditoría 28 nov (ideas del repositorio 11AnJo/tiktok_dm):
 - Enlace directo al chat (`url_chat`) cuando se sabe el número interno de la persona y su perfil no está ya
   abierto: una página menos. Solo se escribe si se confirma que el chat es el suyo; si no, se vuelve al perfil.
   Tras FALLOS_ATAJO fallos seguidos se deja de usar hasta que se reabre el bot.
-- Cuenta de empresa: si TikTok lleva al «Centro para empresas», el bot para y avisa (AvisoTikTok cuenta_empresa).
+- Cuenta de empresa: si TikTok lleva al «Centro para empresas», AvisoTikTok cuenta_empresa. Desde el 30 nov (la
+  cuenta del cliente es de empresa) `PantallasTikTok` lo apunta y repite con `ctx.empresa`: el chat se abre SIEMPRE
+  con el enlace directo y la escena de empresa (`url_chat(..., empresa=True)`, como 11AnJo/tiktok_dm); el número
+  interno, si no se sabe, se lee del perfil. Si ni así se puede, el aviso sube y el bot para (no escribe a ciegas).
 
 Cómo se sabe que un mensaje es nuestro (visto en fixtures reales): el avatar de cada mensaje enlaza al
 perfil de quien lo envió (`a[href="/@cuenta"]`).
@@ -28,6 +31,7 @@ log = logging.getLogger("bot.pantallas.chat")
 
 FALLOS_ATAJO = 3  # fallos seguidos del enlace directo al chat antes de dejar de usarlo
 PASO_ESPERA_MS = 250  # cada cuánto se mira, mientras se espera el chat, si TikTok llevó al Centro para empresas
+ESPERA_CHAT_NUEVO_MS = 4_000  # cuenta de empresa: margen antes de dar por nuevo un chat con la cabecera vacía
 PREFIJO_VERIFICAR = 30  # caracteres del principio del texto que tienen que verse en el mensaje enviado
 # Un enlace en un mensaje: «https://…», «www.…» o un dominio suelto («academia.com/clase»).
 _ENLACE = re.compile(r"https?://|www\.|\b[\w-]+\.(?:com|net|org|io|co|mx|us|app|link|ly|me|info|site|online|page)\b", re.I)
@@ -139,6 +143,9 @@ def abrir(ctx: Contexto, usuario: str, solo_mirar: bool = False, user_id: str | 
     traiga el perfil de esa persona aunque el chat ya tenga mensajes (los nuestros, recién enviados).
     `aceptar` (D66): si el chat es una solicitud de mensajes sin aceptar (la persona escribió primero), se acepta."""
     usuario = usuario.strip().lstrip("@")
+    if ctx.empresa:
+        _abrir_empresa(ctx, usuario, user_id, solo_mirar)
+        return _editor_o_cerrado(ctx, usuario, aceptar)
     if _atajo_usable(ctx, user_id) and not pantalla_perfil.en_perfil(ctx, usuario):
         if _abrir_directo(ctx, usuario, user_id):
             ctx.atajo.acierto()
@@ -167,6 +174,62 @@ def abrir(ctx: Contexto, usuario: str, solo_mirar: bool = False, user_id: str | 
             ctx.revisar()
             raise ctx.error(f"No se pudo confirmar que el chat abierto es el de @{usuario}")
     return _editor_o_cerrado(ctx, usuario, aceptar)
+
+
+def _id_para_empresa(ctx: Contexto, usuario: str, user_id: str | None) -> str:
+    """Número interno de la persona (con cuenta de empresa el chat solo se abre con él). Si no viene («u:usuario» es
+    una ficha provisional), se lee del JSON de su perfil; se recuerda mientras el bot está abierto."""
+    if user_id and user_id.isdigit():
+        return user_id
+    if usuario.casefold() in ctx.ids:
+        return ctx.ids[usuario.casefold()]
+    if not pantalla_perfil.en_perfil(ctx, usuario):
+        ctx.ir(url_perfil(usuario))
+    datos = pantalla_perfil.leer_datos(ctx.pagina.content())
+    if not (datos and datos.existe and datos.user_id and datos.user_id.isdigit()
+            and (datos.usuario or "").casefold() == usuario.casefold()):
+        ctx.revisar()
+        raise ctx.error(f"No se pudo leer el número interno de @{usuario} en su perfil (hace falta con cuenta de empresa)")
+    ctx.ids[usuario.casefold()] = datos.user_id
+    return datos.user_id
+
+
+def _abrir_empresa(ctx: Contexto, usuario: str, user_id: str | None, solo_mirar: bool) -> None:
+    """Cuenta de empresa (30 nov): el chat con la escena de empresa. Nunca por el botón «Mensaje» del perfil (lleva al
+    Centro para empresas) y sin perfil al que volver: si no se puede confirmar que el chat es el suyo, ErrorPantalla.
+    Se confirma igual que con el enlace directo normal (su @ en la cabecera o la conversación seleccionada lleva su
+    número) y, además, una conversación NUEVA: cabecera vacía, nada seleccionado en la lista y el chat sin mensajes
+    (el enlace lleva su número; un chat de otra persona tendría su @ o sus mensajes)."""
+    uid = _id_para_empresa(ctx, usuario, user_id)
+    ctx.ir(url_chat(uid, empresa=True))
+    cabecera, vacia, llena = _cabeceras(ctx, usuario)
+    if not _esperar(ctx, usuario, llena.or_(vacia), ctx.carga_ms):
+        ctx.revisar()
+        raise ctx.error(f"No se abrió el chat con @{usuario} (cuenta de empresa)")
+    if cabecera.count() or ctx.aparece(cabecera, 3_000):
+        return
+    if llena.count():
+        ctx.revisar()
+        raise ctx.error(f"Se abrió el chat de otra persona en lugar del de @{usuario} (cuenta de empresa)")
+    if _conversacion_abierta_es_de(ctx, uid):
+        return
+    # Revisión 30 nov: la lista y los mensajes cargan aparte (y despacio). Antes de dar el chat por NUEVO se espera a
+    # que salga cualquiera de ellos o un nombre en la cabecera; si sale, se vuelve a mirar de quién es.
+    abierta, mensajes = ctx.loc(sel("chat_conversacion_abierta")), ctx.loc(sel("chat_mensaje"))
+    if ctx.aparece(llena.or_(abierta).or_(mensajes), ESPERA_CHAT_NUEVO_MS):
+        if cabecera.count() or _conversacion_abierta_es_de(ctx, uid):
+            return
+        if solo_mirar and not llena.count() and not abierta.count() and f"u={uid}" in ctx.pagina.url:
+            # Auditoría 30 nov (M2): tras enviar el PRIMER mensaje a alguien, la cabecera puede seguir en «@» y la
+            # lista sin marcar nada (visto el 27 nov). Solo se va a MIRAR: el enlace lleva su número y no hay ni
+            # otro @ ni otra conversación seleccionada; `_guardado` busca además nuestro texto. Sin esto, cada
+            # primer privado contaba como «no llegó» y diez seguidos pausaban los privados.
+            return
+    elif not solo_mirar:
+        log.info("Chat nuevo con @%s (cuenta de empresa): cabecera vacía, nada seleccionado y sin mensajes", usuario)
+        return
+    ctx.revisar()
+    raise ctx.error(f"No se pudo confirmar que el chat abierto es el de @{usuario} (cuenta de empresa)")
 
 
 def _atajo_usable(ctx: Contexto, user_id: str | None) -> bool:
@@ -352,9 +415,17 @@ def _guardado(ctx: Contexto, usuario: str, texto: str, user_id: str | None = Non
     pasados unos segundos, ya fuera de `_verificar`)."""
     ctx.revisar()  # el momento para que TikTok lo guarde ya pasó en `_enviar` (escuchando su respuesta)
     # Recarga de verdad (por el enlace directo o por el perfil): lo que salga ahora viene de TikTok, no de la pantalla.
-    if not _atajo_usable(ctx, user_id):
+    if not ctx.empresa and not _atajo_usable(ctx, user_id):  # con cuenta de empresa, `abrir` ya recarga el chat
         ctx.ir(url_perfil(usuario))
-    abrir(ctx, usuario, solo_mirar=True, user_id=user_id)
+    try:
+        abrir(ctx, usuario, solo_mirar=True, user_id=user_id)
+    except ErrorPantalla as e:
+        if not ctx.empresa:
+            raise
+        # Cuenta de empresa (revisión 30 nov): sin perfil que lo confirme, la cabecera puede seguir en «@» tras enviar.
+        # El mensaje ya salió de pantalla: «dudoso» (nunca se reenvía), no un error técnico que acabe pausando al bot.
+        log.warning("No se pudo confirmar el chat con @%s al comprobar el envío: %s", usuario, e.detalle)
+        return "dudoso"
     propios = _propios(ctx)
     if not ctx.aparece(propios, ctx.verificar_ms):
         return "dudoso"

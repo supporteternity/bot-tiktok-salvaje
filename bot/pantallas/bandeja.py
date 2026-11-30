@@ -14,10 +14,11 @@ from __future__ import annotations
 import logging
 import re
 import time
+from urllib.parse import urlparse
 
 from bot.pantallas import ChatEnLista, ChatLeido, ErrorPantalla, MensajeChat
 from bot.pantallas.comun import Contexto, normalizar
-from bot.selectores import RE_BOTON_ACEPTAR, TEXTOS_SEGUIDOR_NUEVO, URL_MENSAJES, sel
+from bot.selectores import RE_BOTON_ACEPTAR, TEXTOS_SEGUIDOR_NUEVO, sel, url_mensajes
 
 log = logging.getLogger("bot.pantallas.bandeja")
 
@@ -29,7 +30,7 @@ ESPERA_LISTA_MS = 10_000
 
 
 def _ir_a_mensajes(ctx: Contexto) -> None:
-    ctx.ir(URL_MENSAJES)
+    ctx.ir(url_mensajes(ctx.empresa))  # cuenta de empresa (30 nov): con la escena de empresa
     if not ctx.aparece(ctx.loc(sel("bandeja_lista")), ctx.carga_ms):
         ctx.revisar()
         raise ctx.error("No carga la lista de mensajes")
@@ -154,7 +155,9 @@ def leer_chat(ctx: Contexto, chat: ChatEnLista, aceptar: bool) -> ChatLeido:
 
 
 def seguidores_nuevos(ctx: Contexto) -> list[str]:
-    if "/messages" not in (ctx.pagina.url or ""):
+    # Solo /messages de verdad: /business-suite/messages (cuenta de empresa) también lleva «/messages» y allí no hay
+    # barra de arriba (revisión 30 nov).
+    if urlparse(ctx.pagina.url or "").path.rstrip("/") != "/messages":
         _ir_a_mensajes(ctx)  # cualquier página con la barra de arriba sirve; esta ya está mapeada
     abrir = ctx.loc(sel("notificaciones_abrir")).filter(visible=True)  # «Actividad» o la campana, la que se vea
     if not ctx.aparece(abrir):

@@ -66,6 +66,8 @@ El bot usa su **propio Chrome**, separado del tuyo. Tu Chrome personal no se toc
 3. Cuando veas tu cuenta dentro, vuelve al panel y pulsa **«Ya entré»**.
 4. En un minuto, el panel muestra **«Conectada: @tucuenta»**. No hay que escribir la cuenta en ningún sitio: el bot la toma de la sesión.
 
+**Cuentas de empresa:** funcionan igual. El bot se da cuenta solo de que la cuenta es de empresa y abre los mensajes por la vía para empresas. No tienes que hacer nada: en **Administración** queda apuntado «Cuenta de empresa detectada: el bot usa la vía de empresa».
+
 Mientras no conectes la cuenta, el panel dice **«Falta conectar tu cuenta de TikTok»** y el bot no hace nada. En la misma página puedes **volver a iniciar sesión** (si TikTok la cierra) o **desconectar** la cuenta para poner otra. También sigue estando el acceso «Iniciar sesión del bot» en el Escritorio, que hace lo mismo desde una ventana de Terminal. Al terminar, pulsa Enter en esa ventana; si la cierras sin más, el bot vuelve a arrancar igual (y si no, el panel lo arranca en un par de minutos).
 
 
@@ -212,7 +214,7 @@ Todos llegan de **«Bot de TikTok»** y el asunto empieza con un color, para enc
 | 🔴 **Te necesita: TikTok pide un captcha / verificar la cuenta** | El bot no lo resuelve solo. | Abre la ventana de Chrome del bot, resuélvelo tú y pulsa **Reanudar** en el panel. |
 | 🔴 **Te necesita: TikTok enseñó una ventana que el bot no conoce** | TikTok abrió una ventana o un aviso nuevo. El bot no sabe si es normal, así que se paró y no sigue solo. | Mira la captura que va en el correo. Si es una ventana normal (novedades, cookies, una encuesta…), pulsa **Reanudar**. Si habla de tu cuenta (bloqueo, límite, normas), no reanudes: espera un día y avisa a soporte. |
 | 🔴 **Te necesita: TikTok puso un aviso que el bot no conoce** | Debajo de un mensaje privado salió un aviso nuevo de TikTok. Puede hablar de la persona o de tu cuenta, así que el bot se paró. | Mira la captura que va en el correo. Si el aviso habla de la otra persona (no recibe mensajes, privacidad…), pulsa **Reanudar**. Si habla de tu cuenta (bloqueo, límite, normas), no reanudes: espera un día y avisa a soporte. |
-| 🔴 **Te necesita: la cuenta es de empresa y el bot no puede escribir mensajes** | Con una cuenta de empresa, TikTok lleva los mensajes privados al «Centro para empresas» y el bot todavía no sabe escribir ahí. | Avisa a soporte y no pulses **Reanudar** hasta que te lo digan. |
+| 🔴 **Te necesita: TikTok no deja al bot escribir mensajes con la cuenta de empresa** | La cuenta es de empresa y el bot abre los mensajes por la vía para empresas, pero esta vez TikTok lo llevó al «Centro para empresas», donde el bot no escribe. Se paró para no hacer nada a ciegas. | Reenvía el correo a soporte (lleva la captura) y no pulses **Reanudar** hasta que te lo digan: se volvería a parar en el primer mensaje. |
 | 🔴 **Te necesita: vuelve a iniciar sesión en TikTok** | TikTok cerró la sesión del bot. | En el panel, **Tu cuenta de TikTok → «Volver a iniciar sesión»** (sección 3), una sola vez con QR, y después **Reanudar**. |
 | 🔴 **Te necesita: TikTok avisó 3 veces esta semana** | Demasiados avisos seguidos. | Habla con soporte antes de pulsar **Reanudar**. |
 | 🔴 **Te necesita: falla una y otra vez** | Puede que TikTok haya cambiado su página. | Avisa a soporte y no pulses **Reanudar** hasta que te lo digan. |

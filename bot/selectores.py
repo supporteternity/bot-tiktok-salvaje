@@ -51,15 +51,26 @@ URL_MENSAJES = f"{URL_BASE}/messages"
 URL_EN_BLANCO = "about:blank"
 
 
-def url_chat(user_id: str) -> str:
-    """Chat con una persona por su número interno de TikTok, sin pasar por su perfil (auditoría 28 nov: idea del
-    repositorio 11AnJo/tiktok_dm). POR CALIBRAR con TikTok real; si no abre su chat, el bot vuelve al perfil."""
-    return f"{URL_MENSAJES}?u={user_id}"
-
-
 # Con una cuenta de empresa, TikTok lleva los mensajes privados al «Centro para empresas» (auditoría 28 nov,
 # issue #2 de 11AnJo/tiktok_dm). POR CALIBRAR: no se ha visto con una cuenta real.
 RUTA_CENTRO_EMPRESAS = "/business-suite"
+# Cuenta de empresa (30 nov: la del cliente lo es). 11AnJo/tiktok_dm no escribe en el Centro para empresas: abre el
+# chat de siempre pidiendo /messages con esta «escena de empresa». POR CALIBRAR con la cuenta real del cliente.
+ESCENA_EMPRESA = "allow_label=true&scene=business"
+
+
+def url_chat(user_id: str, empresa: bool = False) -> str:
+    """Chat con una persona por su número interno de TikTok, sin pasar por su perfil (auditoría 28 nov: idea del
+    repositorio 11AnJo/tiktok_dm). POR CALIBRAR con TikTok real; si no abre su chat, el bot vuelve al perfil.
+    `empresa` (30 nov): cuenta de empresa → la misma pantalla de chat, pedida con la escena de empresa."""
+    if empresa:
+        return f"{URL_MENSAJES}?{ESCENA_EMPRESA}&u={user_id}"
+    return f"{URL_MENSAJES}?u={user_id}"
+
+
+def url_mensajes(empresa: bool = False) -> str:
+    """Bandeja de mensajes. Con cuenta de empresa, con la escena de empresa (sin ella, TikTok lleva al Centro)."""
+    return f"{URL_MENSAJES}?{ESCENA_EMPRESA}" if empresa else URL_MENSAJES
 
 
 def url_perfil(usuario: str) -> str:
