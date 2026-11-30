@@ -179,7 +179,7 @@ Solo para Dueño y Soporte. Muestra **todo lo que pasa** en la instalación:
 - **Salud:** estado del bot, última señal de vida, cola, versión, sistema y espacio en disco.
 - **Usuarios y accesos:** quién entró, contraseñas incorrectas e intentos de entrar donde su rol no le deja.
 
-Las contraseñas, las claves y el enlace del webhook nunca quedan escritos en el registro (tampoco si una acción falla o el panel la rechaza: también queda apuntada). Se guarda 180 días. Las descargas a CSV van preparadas para que Excel no ejecute fórmulas escritas en nombres o comentarios.
+Las contraseñas, las claves y el enlace del webhook nunca quedan escritos en el registro (tampoco si una acción falla o el panel la rechaza: también queda apuntada). Se guarda 180 días (se limpia solo cada día). Las descargas a CSV van preparadas para que Excel no ejecute fórmulas escritas en nombres o comentarios.
 
 Las capturas de pantalla de los errores (se guardan 30 días y la última va en algunos correos) salen **borrosas** cuando son de un chat o de la bandeja de mensajes, para que no lleven teléfonos ni conversaciones.
 
@@ -236,6 +236,8 @@ Tus datos (comentarios, textos, ajustes, sesión de TikTok) no están en esta ca
 - Windows: `%LOCALAPPDATA%\BotTikTok`
 
 Las copias de seguridad están dentro, en `copias/`.
+
+**Limpieza automática:** una vez al día, en el descanso, el bot borra lo que solo es registro: eventos, conversaciones y el registro de Administración de más de 180 días, el historial de acciones de más de 400 días, las copias de seguridad de más de 90 días (siempre quedan las 5 más recientes) y, a los 7 días, el perfil de Chrome que se aparta al desconectar una cuenta. Las personas atendidas, sus comentarios, los leads, los textos y los ajustes no se borran nunca: sin ellos el bot volvería a escribir a quien ya tiene el enlace.
 
 ## 8. Desinstalar
 
