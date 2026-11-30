@@ -865,6 +865,33 @@ def test_en_pausa_la_bienvenida_a_seguidores_espera(entorno):
     assert conn.execute("SELECT estado FROM envios").fetchone()[0] == "pendiente"
 
 
+def test_bienvenida_rechazada_con_7195_pausa_los_privados_y_no_cuenta_como_atendida(entorno):
+    """Auditoría 29 nov #6: un 7195 en la bienvenida a un seguidor pasaba a «dudoso» sin evento ni pausa, el bot
+    intentaba enseguida la siguiente bienvenida y la persona quedaba como «tiene la info» sin haberla recibido."""
+    conn, p, r, ej = entorno
+    config.guardar(conn, "modo_publica", "todos")
+    config.guardar(conn, "enlace_youtube", "https://youtube.com/x")
+    with conn:
+        conn.execute("INSERT INTO textos (tipo, contenido) VALUES ('bienvenida', 'Hola {nombre}! mira {youtube}')")
+        for u in ("seg1", "seg2"):
+            conn.execute("INSERT INTO contactos (user_id, usuario, etapa) VALUES (?, ?, 'A')", (f"u:{u}", u))
+            conn.execute("INSERT INTO envios (user_id, usuario, tipo, creado_en, listo_desde, actualizado_en) "
+                         "VALUES (?, ?, 'bienvenida', ?, ?, ?)", (f"u:{u}", u, *(iso(AHORA),) * 3))
+    p.envio = "bloqueado"
+    resultado = ej.paso(AHORA)
+    assert [t for (t,) in conn.execute("SELECT tipo FROM eventos ORDER BY id")][:1] == ["privado_rechazado"]
+    assert reglas.privados_en_pausa(conn, AHORA) is not None
+    assert resultado.freno is not None  # aviso por correo, como con los privados de comentarios
+    k = contacto(conn, "seg1")
+    assert not k["contactado"] and k["etapa"] == "A"
+    hasta_parar(ej, AHORA + timedelta(minutes=5))
+    assert [u for u, *_ in p.envios] == ["seg1"]  # en pausa: la bienvenida de seg2 espera
+    # seg1 comenta: no se le salta como «ya atendida»; en pausa, se le contesta en público («escríbenos»)
+    meter_comentario(conn, "c9", "seg1", user_id="u:seg1")
+    hasta_parar(ej, AHORA + timedelta(minutes=10))
+    assert estado(conn, "c9") == "completado_cerrado" and [cid for cid, *_ in p.respuestas] == ["c9"]
+
+
 # ---------------------------------------------------------------- «Enviar mensaje privado ahora» (Registro)
 
 

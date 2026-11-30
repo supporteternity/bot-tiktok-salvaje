@@ -656,7 +656,11 @@ class Ejecutor:
             return Paso(True, freno=freno)
 
         self.freno.accion_ok()
-        if resultado == "bloqueado":  # TikTok contestó 7195: como «no llegó» (no cuenta para la pausa, D50/D51)
+        # TikTok contestó 7195: como «no llegó». Las respuestas en la conversación y los privados a mano no cuentan
+        # para la pausa (D50/D51), pero la bienvenida sí: es un primer privado a quien no escribió, como el de un
+        # comentario (auditoría 29 nov #6). Queda en el registro, pausa los privados y la persona no queda atendida.
+        rechazada = resultado == "bloqueado" and tipo == "bienvenida"
+        if resultado == "bloqueado":
             resultado = "dudoso"
         if resultado in ("cerrado", "ya_hablado"):
             with db.junto(self.conn):
@@ -681,11 +685,14 @@ class Ejecutor:
             if tipo in ("dm", A_MANO, "bienvenida") and final != "dudoso":
                 reglas.marcar_contactado(self.conn, k["user_id"], "bienvenida" if tipo == "bienvenida" else "dm_enviado",
                                          ahora)
+            elif rechazada:  # en el mismo grupo que su «dudoso»: un corte no deja la pausa sin su evento (#15)
+                self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('privado_rechazado', ?, ?)",
+                                  (f"TikTok no dejó pasar la bienvenida a @{k['usuario']} (código 7195)", iso(ahora)))
             elif tipo in ("dm", "bienvenida"):  # como antes: el «dudoso» de estos cuenta como enviado (D46)
                 reglas.marcar_contactado(self.conn, k["user_id"], "dm_enviado" if tipo == "dm" else "bienvenida", ahora)
         textos.marcar_usado(self.conn, texto_id)
         self.ritmo.hecho(accion, ahora)
-        return Paso(True)
+        return Paso(True, freno=self._si_empieza_pausa(ahora, rechazado=True) if rechazada else None)
 
     # ------------------------------------------------------------ avisos y errores
 
