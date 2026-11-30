@@ -125,14 +125,14 @@
       <legend>A quién atiende primero</legend>
       <div class="opciones-tarjeta">
         <label class="opcion">
-          <input type="radio" name="orden_cola" value="videos_recientes" {% if cfg.orden_cola == 'videos_recientes' %}checked{% endif %}>
-          <span class="opcion-titulo">Video más reciente primero <span class="etiqueta tono-verde sin-punto">Como en tu instructivo</span></span>
-          <span class="opcion-texto">Empieza por el video más nuevo y, dentro de cada video, por los comentarios con más «me gusta» (como «Populares»). Después pasa al siguiente video.</span>
+          <input type="radio" name="orden_cola" value="llegada" {% if cfg.orden_cola == 'llegada' %}checked{% endif %}>
+          <span class="opcion-titulo">Por orden de llegada <span class="etiqueta tono-verde sin-punto">Recomendado</span></span>
+          <span class="opcion-texto">Quien comentó antes recibe antes su mensaje, sea del video que sea.</span>
         </label>
         <label class="opcion">
-          <input type="radio" name="orden_cola" value="llegada" {% if cfg.orden_cola == 'llegada' %}checked{% endif %}>
-          <span class="opcion-titulo">Por orden de llegada</span>
-          <span class="opcion-texto">Quien comentó antes recibe antes su mensaje, sea del video que sea.</span>
+          <input type="radio" name="orden_cola" value="videos_recientes" {% if cfg.orden_cola == 'videos_recientes' %}checked{% endif %}>
+          <span class="opcion-titulo">Video más reciente primero</span>
+          <span class="opcion-texto">Empieza por el video más nuevo y, dentro de cada video, por los comentarios con más «me gusta» (como «Populares»). Después pasa al siguiente video. Ojo: los comentarios de videos antiguos pueden esperar mucho.</span>
         </label>
       </div>
     </fieldset>

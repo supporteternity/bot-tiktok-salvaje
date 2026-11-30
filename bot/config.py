@@ -69,7 +69,9 @@ DEFAULTS: dict[str, Any] = {
     # D28: el comentario fijado lo pone la persona a mano. Fijarlo abre la página del vídeo y TikTok saca un captcha.
     "fijado_auto": False,
     # §17 · instructivo del cliente
-    "orden_cola": "videos_recientes",  # D42: video más reciente primero y, dentro, más «me gusta» | llegada
+    # Auditoría 29 nov #5 (decisión del usuario): por orden de llegada, como en CLAUDE.md. «videos_recientes» (D42:
+    # video más reciente primero y, dentro, más «me gusta») sigue disponible en Ajustes.
+    "orden_cola": "llegada",
     "recordatorio_cada_dias": 1,  # D35: como mucho una respuesta pública por persona cada N días (0 = nunca)
     "leer_bandeja": True,  # D37
     "bandeja_cada_min": [4, 8],
