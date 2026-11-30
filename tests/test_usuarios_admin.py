@@ -135,6 +135,36 @@ def test_cookie_de_antes_de_los_usuarios_pide_entrar_otra_vez(conn, dueno):
     assert c.get("/", follow_redirects=False).headers["location"] == "/entrar"
 
 
+
+def test_si_alguien_del_equipo_sale_el_dueno_sigue_dentro(conn, dueno):
+    """Auditoría 29 nov (#19): «Salir» cerraba la sesión de todos los usuarios."""
+    eq = crear_equipo(dueno)
+    assert eq.post("/salir", follow_redirects=False).status_code == 303
+    assert eq.get("/", follow_redirects=False).status_code == 303
+    assert dueno.get("/", follow_redirects=False).status_code == 200
+    assert registros(conn, "Salir del panel")[-1]["usuario"] == "Carla"
+
+
+def test_el_dueno_puede_cerrar_todas_las_sesiones(conn, dueno):
+    """Si se pierde un portátil o alguien vio la sesión abierta: el dueño cierra el panel en todos los navegadores
+    (los de todos los usuarios). Él sigue dentro en el suyo. Las contraseñas no cambian."""
+    eq = crear_equipo(dueno)
+    sop = crear_equipo(dueno, "Soporte", "soporte-123", "soporte")
+    assert 'action="/usuarios/cerrar-sesiones"' in dueno.get("/usuarios").text
+    assert 'action="/usuarios/cerrar-sesiones"' not in sop.get("/usuarios").text
+    assert sop.post("/usuarios/cerrar-sesiones", follow_redirects=False).status_code == 403  # solo el dueño
+    assert eq.post("/usuarios/cerrar-sesiones", follow_redirects=False).status_code == 403
+    assert eq.get("/", follow_redirects=False).status_code == 200
+    r = dueno.post("/usuarios/cerrar-sesiones", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/usuarios?hecho=sesiones"
+    assert eq.get("/", follow_redirects=False).status_code == 303
+    assert sop.get("/", follow_redirects=False).status_code == 303
+    assert dueno.get("/", follow_redirects=False).status_code == 200
+    assert "Se ha cerrado el panel en todos los navegadores" in dueno.get("/usuarios?hecho=sesiones").text
+    assert entrar(nuevo_cliente(), "equipo-123", "Carla").status_code == 303
+    a = registros(conn, "Cerrar todas las sesiones del panel")
+    assert a and a[-1]["usuario"] == "Dueño"
+
 # ---------------------------------------------------------------- A2 · registro de quién hizo qué
 
 

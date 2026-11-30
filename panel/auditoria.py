@@ -56,6 +56,7 @@ ACCIONES: list[tuple[re.Pattern, str]] = [(re.compile(p), n) for p, n in (
     (r"^/reels/(.+)/palabra$", "Cambiar la palabra clave de un reel"),
     (r"^/reels/(.+)/fijado-manual$", "Reel: ya fijé el comentario"),
     (r"^/usuarios/nuevo$", "Crear un usuario"),
+    (r"^/usuarios/cerrar-sesiones$", "Cerrar todas las sesiones del panel"),
     (r"^/usuarios/(\d+)/baja$", "Dar de baja a un usuario"),
     (r"^/usuarios/(\d+)$", "Cambiar un usuario"),
     (r"^/admin/.+\.csv$", "Descargar el registro de Administración (CSV)"),

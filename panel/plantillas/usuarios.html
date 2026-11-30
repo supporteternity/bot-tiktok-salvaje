@@ -15,7 +15,7 @@
 <div class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<div><h2>No se ha guardado</h2><p>{{ error }}</p></div></div>
 {% elif hecho %}
 <div class="aviso aviso-verde" role="status">{{ c.icono('check') }}<div><h2>Guardado</h2>
-  <p>{% if hecho.startswith('creado') %}Usuario creado: ya puede entrar con su nombre y su contraseña.{% elif hecho.startswith('baja') %}Usuario dado de baja: ya no puede entrar.{% else %}Cambios guardados. Si cambiaste la contraseña, esa persona tendrá que volver a entrar.{% endif %}</p></div></div>
+  <p>{% if hecho.startswith('creado') %}Usuario creado: ya puede entrar con su nombre y su contraseña.{% elif hecho == 'sesiones' %}Se ha cerrado el panel en todos los navegadores. Cada persona tendrá que volver a entrar con su contraseña (tú sigues dentro en este).{% elif hecho.startswith('baja') %}Usuario dado de baja: ya no puede entrar.{% else %}Cambios guardados. Si cambiaste la contraseña, esa persona tendrá que volver a entrar.{% endif %}</p></div></div>
 {% endif %}
 
 <section class="tarjeta" aria-labelledby="t-nuevo">
@@ -74,4 +74,14 @@
     </tbody>
   </table>
 </div>
+
+{% if yo.rol == 'dueno' %}
+<section class="tarjeta" aria-labelledby="t-sesiones">
+  <h2 id="t-sesiones">Cerrar todas las sesiones</h2>
+  <p class="ayuda">Cierra el panel en todos los navegadores donde esté abierto, de todos los usuarios (por ejemplo, si se pierde un portátil con el panel abierto). Las contraseñas no cambian: cada persona vuelve a entrar con la suya. Tú sigues dentro en este navegador.</p>
+  <form method="post" action="/usuarios/cerrar-sesiones" data-confirmar="¿Cerrar el panel en todos los navegadores? Cada persona tendrá que volver a entrar con su contraseña." style="margin-top: 12px">
+    <button class="boton boton-secundario" data-ocupado="Cerrando…">{{ c.icono('candado') }}<span>Cerrar todas las sesiones</span></button>
+  </form>
+</section>
+{% endif %}
 {% endblock %}

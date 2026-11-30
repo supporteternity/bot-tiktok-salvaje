@@ -375,9 +375,9 @@ def crear_app() -> FastAPI:
 
     @app.post("/salir")
     def salir():
-        """Botón «Salir»: cambia la clave de las sesiones, así se cierra la sesión en este navegador y en
-        cualquier otro que la tuviera abierta (de todos los usuarios). Las contraseñas no cambian."""
-        config.guardar_secretos({"PANEL_SESION": secrets.token_hex(32)})
+        """Botón «Salir»: cierra la sesión en este navegador (borra su cookie). Auditoría 29 nov (#19): antes cambiaba
+        la clave de las sesiones, que es una para todos, y echaba del panel a todos los usuarios. Para cerrarlo en
+        todos los navegadores está «Cerrar todas las sesiones» en Usuarios (solo el dueño)."""
         r = RedirectResponse("/entrar", status_code=303)
         r.delete_cookie(COOKIE, httponly=True, samesite="strict")
         return r
@@ -1088,6 +1088,19 @@ def crear_app() -> FastAPI:
         except usuarios.ErrorUsuario as e:
             return ver_usuarios_(request, conn, codigo=400, error=str(e), escrito={"nombre": nombre, "rol": rol})
         return RedirectResponse(f"/usuarios?hecho=creado-{u.id}", status_code=303)
+
+    # Antes que /usuarios/{uid}, que si no se quedaría con esta ruta.
+    @app.post("/usuarios/cerrar-sesiones")
+    def cerrar_sesiones(request: Request):
+        """Solo el dueño: cambia la clave de las sesiones (PANEL_SESION), así se cierra el panel en todos los
+        navegadores, de todos los usuarios (p. ej. si se pierde un portátil con el panel abierto). Las contraseñas no
+        cambian. El dueño sigue dentro en este navegador: se le da una sesión nueva."""
+        yo = solo_admin(request)
+        if yo.rol != "dueno":
+            return Response("Solo el dueño de la cuenta puede cerrar todas las sesiones.", status_code=403,
+                            media_type="text/plain; charset=utf-8")
+        config.guardar_secretos({"PANEL_SESION": secrets.token_hex(32)})
+        return abrir_sesion(RedirectResponse("/usuarios?hecho=sesiones", status_code=303), yo)
 
     @app.post("/usuarios/{uid}", response_class=HTMLResponse)
     def usuario_cambiar(request: Request, uid: int, rol: str = Form(""), clave: str = Form(""), conn=Depends(conexion)):

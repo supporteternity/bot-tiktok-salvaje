@@ -549,15 +549,19 @@ def test_la_cookie_no_se_puede_alargar_ni_copiar_de_la_version_anterior(cliente)
     assert cliente.get("/", follow_redirects=False).status_code == 303
 
 
-def test_salir_cierra_la_sesion_en_todos_los_navegadores(cliente):
+def test_salir_solo_cierra_la_sesion_de_este_navegador(cliente):
+    """Auditoría 29 nov (#19): «Salir» cambiaba la clave de las sesiones (PANEL_SESION, una para todos) y echaba
+    del panel a todos los usuarios. Ahora solo borra la cookie de quien sale. Cerrar todas: en Usuarios (dueño)."""
     otro = TestClient(crear_app(), base_url="http://127.0.0.1")  # p. ej. el panel abierto en otro navegador
     otro.post("/entrar", data={"contrasena": CONTRASENA})
     assert otro.get("/", follow_redirects=False).status_code == 200
+    clave_antes = config.cargar_secretos().get("PANEL_SESION")
     assert 'action="/salir"' in cliente.get("/ajustes").text
     r = cliente.post("/salir", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/entrar"
     assert cliente.get("/", follow_redirects=False).status_code == 303
-    assert otro.get("/", follow_redirects=False).status_code == 303
+    assert otro.get("/", follow_redirects=False).status_code == 200  # el otro navegador sigue dentro
+    assert config.cargar_secretos().get("PANEL_SESION") == clave_antes
     # La contraseña sigue siendo la misma.
     assert cliente.post("/entrar", data={"contrasena": CONTRASENA}, follow_redirects=False).status_code == 303
     assert cliente.get("/", follow_redirects=False).status_code == 200
