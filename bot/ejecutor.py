@@ -240,7 +240,6 @@ class Ejecutor:
         rechazado = resultado == "bloqueado"  # 27 nov: TikTok contestó 7195; por lo demás, igual que «no llegó»
         if rechazado:
             resultado = "dudoso"
-            self._apuntar_rechazo(c["usuario"], ahora)
 
         self.freno.accion_ok()
         if resultado == "ya_hablado":  # D36: ya tenía mensajes nuestros (ManyChat, el equipo…): sin enlace otra vez
@@ -258,13 +257,16 @@ class Ejecutor:
             # persona queda en la etapa A, así que cuando escriba ella, el bot le manda el enlace en esa
             # conversación (si ya hubiera un mensaje nuestro en el chat, no se repite: D36).
             with db.junto(self.conn):
+                if rechazado:  # en el mismo grupo que su «dudoso» (auditoría 29 nov #15)
+                    self._apuntar_rechazo(c["usuario"], ahora)
                 self._accion("dm", c, "dudoso", ahora, texto_id, seguidor=seguidor)
                 reglas.marcar_contactado(self.conn, c["user_id"], NO_ENTREGADO, ahora, c["reel_id"])
                 self._estado(cid, self._tras_cerrado(c), ahora, intentos=0,
                              ultimo_error="TikTok no dejó enviar el mensaje privado: se le invita en público a escribir")
                 self._apuntar_no_llego(c["usuario"], rechazado, ahora)
+                freno = self._si_empieza_pausa(ahora, rechazado)  # su evento, también en el mismo grupo (#15)
             self.ritmo.hecho("dm", ahora)
-            return Paso(True, comentario_id=cid, freno=self._si_empieza_pausa(ahora, rechazado))
+            return Paso(True, comentario_id=cid, freno=freno)
 
         # 29 nov: si había habido pausas de privados y este llega, la escalera vuelve a empezar: queda registrado.
         pausa_previa = None if cfg["modo_prueba"] else reglas.ultima_pausa_privados(self.conn)
@@ -284,7 +286,7 @@ class Ejecutor:
         return Paso(True, comentario_id=cid)
 
     def _apuntar_rechazo(self, usuario: str, ahora: datetime) -> None:
-        with self.conn:
+        with db.junto(self.conn):
             self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('privado_rechazado', ?, ?)",
                               (f"TikTok no dejó pasar el privado a @{usuario} (código 7195)", iso(ahora)))
 
@@ -323,7 +325,7 @@ class Ejecutor:
             motivo = "tampoco llegó el privado de prueba tras la pausa anterior"
             que_paso = "Después de la pausa anterior, el bot probó con un mensaje privado y TikTok tampoco lo dejó pasar. "
         siguiente = reglas.texto_duracion(reglas.duracion_pausa(nivel + 1))
-        with self.conn:
+        with db.junto(self.conn):
             self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('pausa_privados', ?, ?)",
                               (f"Aviso {nivel}: {motivo}. Pausa de {dur}, sin privados hasta {iso(hasta)}", iso(ahora)))
         log.warning("Pausa de privados (aviso %s, %s) hasta %s (%s)", nivel, dur, iso(hasta), motivo)

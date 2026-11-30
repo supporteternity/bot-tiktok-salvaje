@@ -937,6 +937,60 @@ def test_quitar_el_modo_de_prueba_a_mitad_de_un_paso_no_deja_a_nadie_atendido_si
     panel.close()
 
 
+def test_corte_al_guardar_un_rechazo_7195_no_deja_la_pausa_sin_su_evento(entorno, monkeypatch):
+    """Auditoría 29 nov #15: «privado_rechazado» se guardaba aparte, ANTES del «dudoso». Un corte entre los dos dejaba la
+    pausa de 1 h activa sin evento «pausa_privados» ni correo. Ahora va todo junto: o todo o nada."""
+    conn, p, r, ej = entorno
+    meter_comentario(conn, "c1", "ana")
+    p.envio = "bloqueado"
+    original = reglas.marcar_contactado
+
+    def corta(conn_, user_id, resultado, *a, **k):
+        if resultado == ejecutor.NO_ENTREGADO:
+            raise Matado()
+        return original(conn_, user_id, resultado, *a, **k)
+
+    monkeypatch.setattr(reglas, "marcar_contactado", corta)
+    with pytest.raises(Matado):
+        ej.paso(AHORA)
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'privado_rechazado'").fetchone()[0] == 0
+    assert reglas.privados_en_pausa(conn, AHORA) is None
+    assert estado(conn, "c1") == "dm_enviando"  # al arrancar lo resuelve la recuperación, sin reenviar
+    monkeypatch.undo()
+    p.envio, p.ya_enviado = "bloqueado", False
+    hasta_parar(ejecutor.Ejecutor(conn, p, r, Freno(conn), random.Random(0)))
+    assert len(p.envios) == 1  # nunca se reenvía
+
+
+def test_rechazo_7195_guarda_evento_pausa_y_dudoso_en_el_mismo_grupo(entorno, monkeypatch):
+    """Si el corte llega al guardar el evento de la pausa, tampoco queda el rechazo guardado a medias."""
+    conn, p, r, ej = entorno
+    meter_comentario(conn, "c1", "ana")
+    p.envio = "bloqueado"
+    original = conn.execute
+
+    class Conexion:
+        def __getattr__(self, nombre):
+            return getattr(conn, nombre)
+
+        def execute(self, sql, *a):
+            if "'pausa_privados'" in sql:
+                raise Matado()
+            return original(sql, *a)
+
+        def __enter__(self):
+            return conn.__enter__()
+
+        def __exit__(self, *a):
+            return conn.__exit__(*a)
+
+    ej.conn = Conexion()
+    with pytest.raises(Matado):
+        ej.paso(AHORA)
+    assert original("SELECT COUNT(*) FROM eventos WHERE tipo = 'privado_rechazado'").fetchone()[0] == 0
+    assert original("SELECT COUNT(*) FROM acciones WHERE resultado = 'dudoso'").fetchone()[0] == 0
+
+
 # ---------------------------------------------------------------- «Enviar mensaje privado ahora» (Registro)
 
 
