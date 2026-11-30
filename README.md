@@ -2,19 +2,19 @@
 
 Este programa funciona en tu computadora y usa tu cuenta de TikTok desde Google Chrome. Cada vez que alguien comenta en tus reels:
 
-- le envía **un mensaje privado** con tu enlace y le responde **en público** («Revisa tus msj bro 🔥»). Por cada reel, una sola vez por persona aunque comente varias veces; si ya lo recibió y comenta en **otro reel** donde nunca había comentado, le llega otra vez (como mucho uno al día, y no si ya dejó su número);
+- le envía **un mensaje privado** con tu enlace y le responde **en público** («Revisa tus msj bro 🔥»). **Una sola vez por persona**, aunque comente varias veces o en varios reels: quien ya recibió el enlace nunca lo recibe otra vez (si vuelve a comentar, solo el recordatorio público). Solo se vuelve a intentar el privado con quien nunca lo recibió (TikTok no lo dejó pasar) y comenta en otro reel;
 - si esa persona tiene los mensajes cerrados, o TikTok no deja que le llegue el mensaje (pasa con algunas cuentas nuevas o con los mensajes limitados), le responde en público con otro texto («Tírame msj bro 🔥»); cuando la persona escribe, el bot le manda el enlace en esa conversación;
-- si TikTok no deja pasar **10 mensajes privados seguidos** (o rechaza uno «para proteger nuestra comunidad»), el bot deja de intentarlos y **espera 1 h**; si salta otro aviso, **espera 4 h**, y si salta otro, **24 h**. Mientras tanto contesta en público invitando a escribir. Cuando un privado vuelve a llegar, todo sigue normal y la próxima espera vuelve a ser de 1 h. Todos los avisos quedan registrados en **Administración**;
-- si ya tenía la info y vuelve a comentar en el mismo reel, le recuerda en público que revise sus mensajes (como mucho una vez al día);
+- si TikTok no deja pasar **10 mensajes privados seguidos** (o rechaza uno «para proteger nuestra comunidad», también una bienvenida), el bot deja de intentarlos y **espera 1 h**; si salta otro aviso, **espera 4 h**, y si salta otro, **24 h**. Mientras tanto contesta en público invitando a escribir. Cuando un privado vuelve a llegar (de un comentario, a mano o una bienvenida), todo sigue normal y la próxima espera vuelve a ser de 1 h. Todos los avisos quedan registrados en **Administración**;
+- si ya tenía la info y vuelve a comentar, le recuerda en público que revise sus mensajes (como mucho una vez al día);
 - **lee tus mensajes privados**: si la persona deja su número, le contesta «Ya tenemos tu número…» y **te lo pasa** (correo al momento, página **Leads** y, si quieres, tu GoHighLevel); si pregunta o duda, le pide el número; si pregunta precios o se queja, **no le contesta y te avisa** para que le escriba alguien del equipo;
 - cuando tu equipo marca en **Leads** «Ya hablé con la persona», le escribe «Que rollo bro, ¿cómo te fue?»;
 - a cada **seguidor nuevo** le manda tu mensaje de bienvenida con el video de YouTube.
 
 Los textos de tu instructivo ya vienen cargados; los puedes cambiar en **Textos**.
 
-Trabaja a ritmo de persona: hace pausas, descansa y nunca hace dos cosas a la vez. Si TikTok muestra un aviso, un captcha o pide verificar la cuenta, **el bot se para y te avisa por email**. 
+Trabaja a ritmo de persona: hace pausas, descansa y nunca hace dos cosas a la vez. Si TikTok muestra un aviso, un captcha, una ventana que el bot no conoce o pide verificar la cuenta, **el bot se para y te avisa por email**.
 
-**¿Y si subes varios reels el mismo día?** No hay que hacer nada. El bot lee los comentarios de **todos tus reels juntos** (la lista de comentarios de TikTok Studio): cada 3–5 minutos cuando hay movimiento (un reel publicado hace menos de 3 horas o comentarios en la última media hora) y cada 6–12 minutos cuando está tranquilo, así que un reel nuevo entra solo en cuanto alguien comenta. Todos los comentarios van a **una sola fila**. Como dice tu instructivo, se atiende primero el **video más reciente** y, dentro de cada video, los comentarios con **más «me gusta»** (como «Populares»); en *Ajustes* puedes cambiarlo a «por orden de llegada». Quien comenta en varios reels recibe **un solo mensaje**. Además, cada 12 horas el bot repasa toda la lista de comentarios por si se le escapó alguno. El enlace del mensaje lleva el número del reel, así que en tu landing ves qué reel trae a cada persona. Más reels no hacen que el bot vaya más rápido: el ritmo lo marca la **velocidad de respuesta** que eliges en *Inicio*. Si llegan muchos comentarios, la cola crece y en *Inicio* ves cuánto tardará en vaciarse.
+**¿Y si subes varios reels el mismo día?** No hay que hacer nada. El bot lee los comentarios de **todos tus reels juntos** (la lista de comentarios de TikTok Studio): cada 3–5 minutos cuando hay movimiento (un reel publicado hace menos de 3 horas o comentarios en la última media hora) y cada 6–12 minutos cuando está tranquilo, así que un reel nuevo entra solo en cuanto alguien comenta. Todos los comentarios van a **una sola fila**. Se atiende **por orden de llegada**: quien comentó antes recibe antes su mensaje, sea del video que sea. En *Ajustes* puedes cambiarlo a «video más reciente primero» (dentro de cada video, los comentarios con más «me gusta», como dice tu instructivo), pero así los comentarios de videos antiguos pueden esperar mucho. Quien comenta en varios reels recibe **un solo mensaje**. Además, cada 12 horas el bot repasa toda la lista de comentarios por si se le escapó alguno. El enlace del mensaje lleva el número del reel, así que en tu landing ves qué reel trae a cada persona. Más reels no hacen que el bot vaya más rápido: el ritmo lo marca la **velocidad de respuesta** que eliges en *Inicio*. Si llegan muchos comentarios, la cola crece y en *Inicio* ves cuánto tardará en vaciarse.
 
 ---
 
@@ -45,6 +45,14 @@ Trabaja a ritmo de persona: hace pausas, descansa y nunca hace dos cosas a la ve
 
 A partir de aquí el bot y el panel **arrancan solos** cada vez que enciendes la computadora e inicias sesión, y se vuelven a abrir solos si se cierran.
 
+**Ojo: arrancan cuando alguien entra en tu usuario de la computadora.** Tras un corte de luz o un reinicio (por ejemplo, una actualización de Windows de madrugada) se quedan parados hasta que alguien entre, y no llega ningún aviso. Para que arranquen sin nadie, activa el inicio de sesión automático:
+- **Mac:** *Ajustes del Sistema → Usuarios y grupos → «Iniciar sesión automáticamente como»* → tu usuario (con FileVault activado macOS no lo permite). En una Mac de escritorio, también *Energía → «Arrancar automáticamente después de un corte de suministro eléctrico»*.
+- **Windows:** *Configuración → Cuentas → Opciones de inicio de sesión* → **«Usar mi información de inicio de sesión para finalizar automáticamente la configuración después de una actualización»**. Para cualquier otro reinicio, el inicio de sesión automático de Windows lo deja configurado soporte.
+
+Con el inicio de sesión automático, cualquiera que tenga la computadora delante entra en tu usuario.
+
+**Mac 13 o posterior:** al instalar sale un aviso de «Ítem en segundo plano añadido». En *Ajustes del Sistema → General → Ítems de inicio* (dentro de «Permitir en segundo plano») aparece como **«python3.12»** (o «python3»), con un icono genérico: **es el bot. Déjalo activado.** Si lo desactivas, el bot y el panel dejan de arrancar; para arreglarlo, vuelve a activarlo ahí o abre otra vez INSTALAR.
+
 > Si algún día mueves la carpeta a otro sitio, vuelve a hacer doble clic en el instalador.
 >
 > Si algo falla, la ventana del instalador no se cierra sola: dice qué pasó. Haz una captura y envíala al soporte.
@@ -58,7 +66,7 @@ El bot usa su **propio Chrome**, separado del tuyo. Tu Chrome personal no se toc
 3. Cuando veas tu cuenta dentro, vuelve al panel y pulsa **«Ya entré»**.
 4. En un minuto, el panel muestra **«Conectada: @tucuenta»**. No hay que escribir la cuenta en ningún sitio: el bot la toma de la sesión.
 
-Mientras no conectes la cuenta, el panel dice **«Falta conectar tu cuenta de TikTok»** y el bot no hace nada. En la misma página puedes **volver a iniciar sesión** (si TikTok la cierra) o **desconectar** la cuenta para poner otra. También sigue estando el acceso «Iniciar sesión del bot» en el Escritorio, que hace lo mismo desde una ventana de Terminal.
+Mientras no conectes la cuenta, el panel dice **«Falta conectar tu cuenta de TikTok»** y el bot no hace nada. En la misma página puedes **volver a iniciar sesión** (si TikTok la cierra) o **desconectar** la cuenta para poner otra. También sigue estando el acceso «Iniciar sesión del bot» en el Escritorio, que hace lo mismo desde una ventana de Terminal. Al terminar, pulsa Enter en esa ventana; si la cierras sin más, el bot vuelve a arrancar igual (y si no, el panel lo arranca en un par de minutos).
 
 
 - No cierres ni uses la ventana de Chrome del bot mientras trabaja.
@@ -90,7 +98,7 @@ Abre **«Panel del bot»** (o ve a `http://127.0.0.1:8765` en tu navegador) y en
 - **Además, a quien sigue tu cuenta:** Apagado, +50, **+100 (recomendado, con el que empieza)** o +200 (rojo). Son mensajes extra al día solo para quien sigue tu cuenta: les llega a la bandeja normal (no a «Solicitudes») y TikTok los vigila menos. El bot lo sabe al abrir el perfil de la persona, justo antes de escribirle. Si el cupo general se llena, sigue escribiendo a los seguidores y deja a los demás **en su sitio** de la cola para el día siguiente; para saber quién sigue la cuenta mira perfiles al mismo ritmo elegido.
 - **Textos:** escribe **3 o más versiones** de cada mensaje. El bot las va alternando; mandar siempre el mismo texto es lo que TikTok detecta antes como spam.
 
-Si arriba ves la franja amarilla **«Modo de prueba activo»**, el bot hace todo menos pulsar «enviar» y «publicar». Se desactiva en *Ajustes*. Al quitarlo, las personas atendidas durante la prueba vuelven a la cola y reciben su mensaje de verdad (nadie se queda sin él).
+Si arriba ves la franja amarilla **«Modo de prueba activo»**, el bot hace todo menos pulsar «enviar» y «publicar». Se desactiva en *Ajustes*. Al quitarlo, las personas atendidas durante la prueba vuelven a la cola y reciben su mensaje de verdad (nadie se queda sin él, tampoco quien el bot estaba atendiendo justo en ese momento).
 
 ### Textos
 
@@ -130,14 +138,14 @@ Para cambiarlo después, pulsa **«Cambiar»**: la contraseña guardada se manti
 
 Si en **Inicio** ves el aviso rojo **«Falta configurar el correo de alertas»**, es que todavía no está hecho.
 
-- **Orden y comentarios repetidos**: video más reciente primero (como tu instructivo) o por orden de llegada; cada cuántos días, como mucho, se le responde en público a quien vuelve a comentar.
+- **Orden y comentarios repetidos**: por orden de llegada (recomendado, con el que empieza) o video más reciente primero; cada cuántos días, como mucho, se le responde en público a quien vuelve a comentar.
 - **Conversación por mensaje privado**: encender o apagar la lectura de mensajes, **palabras que pasan la conversación a tu equipo** (precio, queja…), palabras de interés y cuántas respuestas automáticas como mucho por persona.
-- **Leads**: correos que reciben cada número y, si usas GoHighLevel, el enlace de su «Inbound Webhook» para que cada lead entre solo. Horas de espera antes del «¿cómo te fue?».
+- **Leads**: correos que reciben cada número y, si usas GoHighLevel, el enlace de su «Inbound Webhook» para que cada lead entre solo (tiene que empezar por `https://`; no se aceptan direcciones internas de la computadora o de la red). Horas de espera antes del «¿cómo te fue?».
 - **Bienvenida a seguidores nuevos**: encenderla y el enlace del video de YouTube (sin enlace no se manda).
 
 ### Leads
 
-- Cada persona que dejó su número: cuándo, su @, el número (con botón **«Abrir en WhatsApp»**), de qué video vino y su palabra clave. Se descarga para Excel.
+- Cada persona que dejó su número (te llega también un correo **📞 Lead nuevo: @usuario**; el número va dentro del correo, no en el asunto, para que no salga en las notificaciones del móvil): cuándo, su @, el número (con botón **«Abrir en WhatsApp»**), de qué video vino y su palabra clave. Se descarga para Excel.
 - Cuando alguien del equipo hable con ella, escribe quién fue (opcional) y pulsa **«Ya hablé con la persona»**: el bot le escribirá el seguimiento.
 - Arriba salen las personas que **esperan que alguien del equipo les conteste** (preguntaron precios, se quejaron…). Contéstales desde la app de TikTok y pulsa «Ya le contesté», o «Que la atienda el bot» para que vuelva a contestarle él.
 
@@ -158,7 +166,8 @@ Debajo de la cabecera ves con qué usuario has entrado, y los enlaces **Administ
   - **Dueño** y **Soporte:** pueden hacerlo todo.
   - **Equipo:** Inicio (ver, pausar y reanudar), Leads, Textos, Registro y Reels. No puede tocar Ajustes, Correo, la cuenta de TikTok, la velocidad, los usuarios ni Administración.
 - También se cambia el rol o la contraseña de alguien y se da de baja a quien ya no debe entrar. Siempre tiene que quedar al menos un Dueño.
-- Con varios usuarios, la pantalla de entrada pide **usuario y contraseña**.
+- Con varios usuarios, la pantalla de entrada pide **usuario y contraseña**. Tras 5 contraseñas incorrectas de un usuario, ese usuario espera un poco antes de volver a probar (los fallos de otro no te bloquean).
+- **Salir** cierra el panel solo en ese navegador. Para cerrarlo en **todos** los navegadores (por ejemplo, si alguien dejó una sesión abierta en otra computadora), el dueño pulsa **«Cerrar todas las sesiones»** en Usuarios.
 
 ### Administración
 
@@ -170,7 +179,9 @@ Solo para Dueño y Soporte. Muestra **todo lo que pasa** en la instalación:
 - **Salud:** estado del bot, última señal de vida, cola, versión, sistema y espacio en disco.
 - **Usuarios y accesos:** quién entró, contraseñas incorrectas e intentos de entrar donde su rol no le deja.
 
-Las contraseñas nunca quedan escritas en el registro. Se guarda 180 días.
+Las contraseñas, las claves y el enlace del webhook nunca quedan escritos en el registro (tampoco si una acción falla o el panel la rechaza: también queda apuntada). Se guarda 180 días. Las descargas a CSV van preparadas para que Excel no ejecute fórmulas escritas en nombres o comentarios.
+
+Las capturas de pantalla de los errores (se guardan 30 días y la última va en algunos correos) salen **borrosas** cuando son de un chat o de la bandeja de mensajes, para que no lleven teléfonos ni conversaciones.
 
 ## 5. Los emails del bot
 
@@ -190,6 +201,7 @@ Todos llegan de **«Bot de TikTok»** y el asunto empieza con un color, para enc
 | 🟡 **Estuvo N sin internet: ya sigue solo** | La computadora se quedó 30 minutos o más sin internet. Mientras tanto el bot no hizo nada y los comentarios esperaron en la cola. | Nada. Si pasa a menudo, revisa el wifi y que la computadora no se duerma. |
 | 🟡 **N personas esperan respuesta** | Entran más comentarios de los que se pueden atender. | Opcional: elegir una velocidad más rápida en *Inicio* (más riesgo) o limitar los días de antigüedad en *Ajustes*. |
 | 🔴 **Te necesita: TikTok pide un captcha / verificar la cuenta** | El bot no lo resuelve solo. | Abre la ventana de Chrome del bot, resuélvelo tú y pulsa **Reanudar** en el panel. |
+| 🔴 **Te necesita: TikTok enseñó una ventana que el bot no conoce** | TikTok abrió una ventana o un aviso nuevo. El bot no sabe si es normal, así que se paró y no sigue solo. | Mira la captura que va en el correo. Si es una ventana normal (novedades, cookies, una encuesta…), pulsa **Reanudar**. Si habla de tu cuenta (bloqueo, límite, normas), no reanudes: espera un día y avisa a soporte. |
 | 🔴 **Te necesita: TikTok puso un aviso que el bot no conoce** | Debajo de un mensaje privado salió un aviso nuevo de TikTok. Puede hablar de la persona o de tu cuenta, así que el bot se paró. | Mira la captura que va en el correo. Si el aviso habla de la otra persona (no recibe mensajes, privacidad…), pulsa **Reanudar**. Si habla de tu cuenta (bloqueo, límite, normas), no reanudes: espera un día y avisa a soporte. |
 | 🔴 **Te necesita: la cuenta es de empresa y el bot no puede escribir mensajes** | Con una cuenta de empresa, TikTok lleva los mensajes privados al «Centro para empresas» y el bot todavía no sabe escribir ahí. | Avisa a soporte y no pulses **Reanudar** hasta que te lo digan. |
 | 🔴 **Te necesita: vuelve a iniciar sesión en TikTok** | TikTok cerró la sesión del bot. | En el panel, **Tu cuenta de TikTok → «Volver a iniciar sesión»** (sección 3), una sola vez con QR, y después **Reanudar**. |
@@ -215,7 +227,7 @@ Al final de algunos correos hay un «Detalle técnico (para soporte)»: no hace 
 ## 7. Actualizar (lo hace el soporte)
 
 1. Se copia la versión nueva **en una carpeta nueva**, al lado de la actual. La anterior no se toca.
-2. En la carpeta nueva, haz doble clic en `MAC › ACTUALIZAR` o `WINDOWS › ACTUALIZAR`. Hace una copia de seguridad de los datos, actualiza y vuelve a arrancar el bot con la versión nueva.
+2. En la carpeta nueva, haz doble clic en `MAC › ACTUALIZAR` o `WINDOWS › ACTUALIZAR`. Para el bot, hace una copia de seguridad de los datos, actualiza y vuelve a arrancar el bot con la versión nueva. Si algo falla por el camino, la base de datos vuelve a como estaba y se vuelve a arrancar la versión anterior.
 3. **Para volver atrás:** desde la carpeta anterior, `scripts/actualizar.command` o `scripts\actualizar.bat` con `--restaurar "<copia>"`. La ruta exacta de la copia aparece al terminar la actualización.
 
 Tus datos (comentarios, textos, ajustes, sesión de TikTok) no están en esta carpeta, sino aquí:
@@ -243,11 +255,12 @@ Las copias de seguridad están dentro, en `copias/`.
 
 ## 10. Problemas frecuentes
 
-- **El panel no abre:** reinicia la computadora (el panel arranca solo). Si sigue igual, avisa al soporte.
+- **El panel no abre:** reinicia la computadora y entra en tu usuario (el panel arranca al iniciar sesión). En Mac, comprueba también que «python3.12» sigue activado en *Ítems de inicio* (sección 2). Si sigue igual, avisa al soporte.
+- **Abres INICIAR-SESION desde la carpeta descargada y no desde la instalada:** funciona igual.
 - **Alguien del equipo olvidó su contraseña:** el dueño le pone una nueva en **Usuarios**.
 - **El dueño olvidó la contraseña del panel:** avisa al soporte. La contraseña no se puede leer (en el archivo `.env` de la carpeta de datos solo hay un resumen cifrado): soporte escribe una contraseña nueva en la línea `PANEL_CONTRASENA=` y, al abrir el panel, esa pasa a ser la del usuario «Dueño» (y se guarda cifrada). Los textos, ajustes, usuarios y la cuenta de TikTok no se tocan.
-- **El panel vuelve a pedir la contraseña:** pasa cada 30 días o después de pulsar «Salir» (debajo de la cabecera o al final de Ajustes), y una vez al actualizar a la versión con usuarios. Es normal.
-- **No llegan los emails:** revisa la carpeta de spam. En el panel, en **Correo**, pulsa otra vez **«Guardar y enviar correo de prueba»**: si algo falla, te dice qué es.
+- **El panel vuelve a pedir la contraseña:** pasa cada 30 días, después de pulsar «Salir» en ese navegador (debajo de la cabecera o al final de Ajustes), si el dueño pulsó «Cerrar todas las sesiones», y una vez al actualizar a la versión con usuarios. Es normal.
+- **No llegan los emails:** revisa la carpeta de spam. (Si la contraseña del correo lleva ñ o acentos y tu servidor no la acepta, el panel lo explica al probar el correo.) En el panel, en **Correo**, pulsa otra vez **«Guardar y enviar correo de prueba»**: si algo falla, te dice qué es.
 
 ---
 
