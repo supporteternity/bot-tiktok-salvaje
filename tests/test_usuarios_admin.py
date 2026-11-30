@@ -200,6 +200,22 @@ def test_un_formulario_multipart_no_deja_la_contrasena_en_la_auditoria(conn, due
     assert "SecretoBeto9" not in dueno.get("/admin/linea.csv").text
 
 
+def test_el_token_del_webhook_no_queda_en_el_registro_ni_en_el_csv(conn, dueno):
+    """Auditoría 29 nov (#18): la URL del webhook de leads suele llevar un token; ni el formulario ni el «antes /
+    después» de Ajustes lo guardan, y tampoco sale en el CSV de Administración."""
+    datos = {"modo_publica": "solo_cerrados", "landing": "https://nueva-landing.com", "caducidad_dias": "0",
+             "palabras_ofensivas": "", "cuentas_equipo": "", "emails_alerta": "", "descanso_desde": "03:00",
+             "descanso_hasta": "05:00", "orden_cola": "llegada", "recordatorio_cada_dias": "1",
+             "max_respuestas_auto": "3", "palabras_humano": "", "palabras_interes": "", "emails_leads": "",
+             "webhook_leads": "https://services.leadconnectorhq.com/hooks/LOC/webhook-trigger/TOKEN-SECRETO-123",
+             "seguimiento_espera_h": "24", "enlace_youtube": ""}
+    assert dueno.post("/ajustes", data=datos).status_code == 200
+    assert "TOKEN-SECRETO-123" in config.leer(conn, "webhook_leads")  # se guarda en Ajustes, como siempre
+    a = registros(conn, "Guardar Ajustes")[-1]
+    assert json.loads(a["datos"])["webhook_leads"] == auditoria.OCULTO
+    assert "TOKEN-SECRETO-123" not in json.dumps([dict(f) for f in registros(conn)], ensure_ascii=False)
+    assert "TOKEN-SECRETO-123" not in dueno.get("/admin/linea.csv").text
+
 # ---------------------------------------------------------------- A3 · página de Administración
 
 

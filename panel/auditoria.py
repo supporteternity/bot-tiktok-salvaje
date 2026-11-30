@@ -21,10 +21,11 @@ from bot.ritmo import iso
 RETENCION = timedelta(days=180)
 MAX_VALOR = 300  # caracteres por campo del formulario que se guardan
 OCULTO = "•••"
-# Campos que nunca se guardan tal cual (contraseñas, claves, la contraseña de aplicación del correo…).
-_SENSIBLE = re.compile(r"contrasena|clave|password|secret|token|repetida|nueva", re.I)
+# Campos que nunca se guardan tal cual (contraseñas, claves, la contraseña de aplicación del correo…). Auditoría 29 nov
+# (#18): también el webhook de leads, porque su URL suele llevar un token (el de GoHighLevel, p. ej.).
+_SENSIBLE = re.compile(r"contrasena|clave|password|secret|token|repetida|nueva|webhook", re.I)
 # Ajustes que tampoco se enseñan en «antes / después».
-_CONFIG_SENSIBLE = re.compile(r"clave|contrasena|token|secret", re.I)
+_CONFIG_SENSIBLE = re.compile(r"clave|contrasena|token|secret|webhook", re.I)
 
 # (ruta, nombre de la acción). La primera que encaja manda; {n} es el id que va en la ruta.
 ACCIONES: list[tuple[re.Pattern, str]] = [(re.compile(p), n) for p, n in (
