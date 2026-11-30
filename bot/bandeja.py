@@ -17,7 +17,7 @@ import random
 import sqlite3
 from datetime import datetime
 
-from bot import config, conversacion, leads, reglas
+from bot import alertas, config, conversacion, leads, reglas
 from bot.pantallas import ChatEnLista, ChatLeido, MensajeChat, Pantallas
 from bot.ritmo import iso
 
@@ -141,7 +141,9 @@ class LectorBandeja:
             leads.registrar(self.conn, uid, d.telefono, ahora)
         if d.humano:
             with self.conn:
-                self.conn.execute("UPDATE contactos SET humano = 1, humano_motivo = ? WHERE user_id = ?", (d.humano, uid))
+                # Auditoría 29 nov #24: sin números (no es lead, pero puede ser un teléfono): se ve en Administración
+                self.conn.execute("UPDATE contactos SET humano = 1, humano_motivo = ? WHERE user_id = ?",
+                                  (alertas.sin_telefonos(d.humano), uid))
             if not d.telefono:  # quien dejó su número ya va en el correo del lead
                 leads.avisar_equipo(self.conn, uid, d.humano, ahora)
         if d.respuesta:

@@ -96,7 +96,8 @@ def datos(conn: sqlite3.Connection, lead_id: int) -> dict:
 
 def _correo(conn: sqlite3.Connection, lead_id: int, ahora: datetime) -> bool:
     d = datos(conn, lead_id)
-    asunto = redaccion.asunto(LEAD, f"Lead nuevo: {d['usuario_tiktok']} · {telefono_legible(d['telefono'])}")
+    # Auditoría 29 nov #24 (decisión del usuario): sin el número en el asunto (sale en las notificaciones del móvil).
+    asunto = redaccion.asunto(LEAD, f"Lead nuevo: {d['usuario_tiktok']}")
     cuerpo = (
         f"{d['usuario_tiktok']} dejó su número por mensaje privado. Ya le contestamos que el equipo le escribe por "
         "WhatsApp: escríbele lo antes posible.\n\n"
@@ -195,7 +196,7 @@ def reintentar(conn: sqlite3.Connection, ahora: datetime) -> None:
 
 def avisar_equipo(conn: sqlite3.Connection, user_id: str, motivo: str, ahora: datetime) -> None:
     k = conn.execute("SELECT usuario, nombre FROM contactos WHERE user_id = ?", (user_id,)).fetchone()
-    _evento(conn, "pasado_a_persona", f"@{k['usuario']}: {motivo}", ahora)
+    _evento(conn, "pasado_a_persona", alertas.sin_telefonos(f"@{k['usuario']}: {motivo}"), ahora)  # #24
     asunto = redaccion.asunto(redaccion.TE_NECESITA, f"Contesta a @{k['usuario']} por mensaje privado")
     cuerpo = (f"@{k['usuario']} ({k['nombre'] or 'sin nombre'}) {motivo}.\n\n"
               "El bot ya no le contesta: escríbele tú desde la app de TikTok (Mensajes).\n"

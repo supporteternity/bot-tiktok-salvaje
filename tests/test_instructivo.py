@@ -249,7 +249,9 @@ def test_da_su_numero_lead_correo_confirmacion_y_pasa_a_persona(todo):
     assert lector.leer(AHORA) == 1
     lead = conn.execute("SELECT * FROM leads").fetchone()
     assert (lead["usuario"], lead["telefono"], lead["reel_id"], lead["palabra_clave"]) == ("ana", "8015551234", "r9", "VENTAS")
-    assert lead["correo_en"] and "801 555 1234" in correos[-1][0] and "VENTAS" in correos[-1][1]
+    # Auditoría 29 nov #24 (decisión del usuario): el número no va en el asunto (sale en las notificaciones del móvil)
+    assert lead["correo_en"] and "@ana" in correos[-1][0] and "1234" not in correos[-1][0]
+    assert "801 555 1234" in correos[-1][1] and "VENTAS" in correos[-1][1]
     k = contacto(conn, "ana")
     assert (k["etapa"], k["humano"]) == ("C", 1)
     hasta_parar(ej)
@@ -274,6 +276,23 @@ def test_pregunta_precio_pasa_a_persona_y_avisa(todo):
     assert contacto(conn, "ana")["humano"] == 1
     assert "@ana" in correos[-1][0]
     assert conn.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0
+
+
+def test_un_numero_que_no_es_lead_no_queda_en_el_registro_ni_en_la_ficha(todo):
+    """Auditoría 29 nov #24: un número de 7–9 cifras que no se reconoce como lead quedaba tal cual en
+    `contactos.humano_motivo` y `eventos.detalle`, visibles en Administración y en su CSV."""
+    conn, p, r, ej, correos = todo
+    config.guardar(conn, "palabras_humano", ["precio"])
+    meter_comentario(conn, "c1", "beto")
+    hasta_parar(ej)
+    lector = preparar_lector(conn, p)
+    p.chats = [chat("1", "precio")]
+    p.leidos["1"] = leido("beto", "BOT:info", "¿precio? llámame al 555-9876 o al 0412 555 66")
+    lector.leer(AHORA)
+    k = contacto(conn, "beto")
+    assert k["humano"] == 1 and "precio" in k["humano_motivo"]
+    guardado = k["humano_motivo"] + " ".join(d for (d,) in conn.execute("SELECT detalle FROM eventos"))
+    assert "9876" not in guardado and "555 66" not in guardado
 
 
 def test_duda_pide_numero_e_interes_anima(todo):
