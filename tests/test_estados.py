@@ -469,14 +469,31 @@ def test_corte_en_dm_enviando_y_el_mensaje_estaba_enviado(entorno):
     assert contacto(conn, "ana")["resultado"] == "dm_enviado"
 
 
-@pytest.mark.parametrize("comprobacion", [None, False])
-def test_corte_en_dm_enviando_sin_poder_confirmar_es_dudoso(entorno, comprobacion):
+def test_corte_en_dm_enviando_sin_poder_confirmar_es_dudoso(entorno):
     conn, p, r, ej = entorno
     meter_comentario(conn, "c1", "ana", estado="dm_enviando")
-    p.ya_enviado = comprobacion
+    p.ya_enviado = None  # no se pudo abrir el chat para mirar
     hasta_parar(ej)
     assert estado(conn, "c1") == "dudoso"
     assert p.envios == []
+
+
+def test_corte_antes_de_escribir_el_privado_se_le_invita_en_publico_sin_reenviar(entorno):
+    """Auditoría 29 nov #7: el bot murió con el comentario en «dm_enviando» pero ANTES de escribir. Al recuperar, el
+    chat abre bien y no hay ningún mensaje nuestro: antes quedaba «dudoso» (cuenta como «tiene la info») y la persona
+    no recibía nada; si volvía a comentar, le llegaba «ya te escribí». Ahora: como un privado que no llegó (D47),
+    respuesta pública «escríbenos», sin reenviar a ciegas."""
+    conn, p, r, ej = entorno
+    config.guardar(conn, "modo_publica", "todos")
+    with conn:
+        conn.execute("INSERT INTO textos (tipo, contenido) VALUES ('recordatorio', 'Ya te escribí')")
+    meter_comentario(conn, "c1", "ana", estado="dm_enviando")
+    p.ya_enviado = False  # el chat abre y no hay ningún mensaje nuestro
+    hasta_parar(ej)
+    assert p.envios == []
+    assert estado(conn, "c1") == "completado_cerrado"
+    assert [t for _, t, _ in p.respuestas] == ["Síguenos y escríbenos ACADEMIA"]
+    assert contacto(conn, "ana")["resultado"] == ejecutor.NO_ENTREGADO and contacto(conn, "ana")["etapa"] == "A"
 
 
 def test_error_durante_el_envio_queda_en_dm_enviando_y_se_recupera_sin_duplicar(entorno):
@@ -1126,11 +1143,13 @@ def test_aviso_desconocido_para_al_bot_y_tras_reanudar_queda_para_revisar_sin_re
     assert paso.freno.modo == "parado_revision" and paso.freno.alerta.tipo == "necesita_persona"
     assert estado(conn, "c1") == "dm_enviando"  # pulsó enviar: no se sabe si llegó
     assert estado(conn, "c2") == "en_cola"  # (que el bucle no siga mientras está parado lo prueba test_bucle)
-    # Una persona lo mira y pulsa «Reanudar»: el mensaje de ana tenía el aviso → no le llegó, queda para revisar.
+    # Una persona lo mira y pulsa «Reanudar»: el mensaje de ana tenía el aviso → no le llegó. Auditoría 29 nov #7: como
+    # cualquier privado que no llegó (D47), se le invita en público a escribir; el privado nunca se repite.
     p.fallo_en, p.ya_enviado = None, False
     ej.freno.reanudar_manual(AHORA)
     hasta_parar(ej)
-    assert estado(conn, "c1") == "dudoso" and [u for u, *_ in p.envios] == ["bea"]
+    assert estado(conn, "c1") == "completado_cerrado" and [u for u, *_ in p.envios] == ["bea"]
+    assert [cid for cid, *_ in p.respuestas] == ["c1"]
 
 
 def test_acciones_aviso_de_antes_siguen_contando_para_la_pausa(entorno):

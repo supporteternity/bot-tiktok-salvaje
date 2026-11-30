@@ -236,7 +236,7 @@ def test_respuesta_que_falla_antes_de_publicar_se_puede_reintentar(tt, falso, co
 
 def test_dm_ya_enviado(tt):
     assert tt.dm_ya_enviado("vieja") is True
-    assert tt.dm_ya_enviado("ana") is None  # chat vacío: no se puede asegurar → el ejecutor lo deja dudoso
+    assert tt.dm_ya_enviado("ana") is False  # chat vacío: no le llegó nada nuestro (auditoría 29 nov #7)
     assert tt.dm_ya_enviado("cerrada") is None
 
 

@@ -413,6 +413,13 @@ class Ejecutor:
             if visto:
                 self._accion("dm", c, "simulado" if cfg["modo_prueba"] else "ok", ahora)
                 self._dm_enviado(c, cfg, ahora)
+            elif visto is False:
+                # Auditoría 29 nov #7: el chat abre y no hay ningún mensaje nuestro que llegara (corte antes de escribir,
+                # o TikTok no lo dejó pasar). Nunca se reenvía a ciegas: como un privado que no llegó (D47), se le
+                # invita en público a escribir y, si escribe, recibe el enlace en esa conversación.
+                reglas.marcar_contactado(self.conn, c["user_id"], NO_ENTREGADO, ahora, c["reel_id"])
+                self._estado(c["id"], self._tras_cerrado(c), ahora, intentos=0,
+                             ultimo_error="corte antes de enviar el privado: se le invita en público a escribir")
             else:
                 reglas.marcar_contactado(self.conn, c["user_id"], "dudoso", ahora, c["reel_id"])
                 self._estado(c["id"], "dudoso", ahora, ultimo_error="corte durante el envío; no se pudo confirmar")

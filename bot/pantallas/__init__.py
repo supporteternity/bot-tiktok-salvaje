@@ -90,7 +90,8 @@ class Pantallas(Protocol):
         """@usuarios del apartado «Seguidores» de las notificaciones, del más nuevo al más viejo (§17 D40)."""
 
     def dm_ya_enviado(self, usuario: str, user_id: str | None = None) -> bool | None:
-        """Tras un corte en `dm_enviando`: ¿hay ya un mensaje nuestro en ese chat? None = no se puede comprobar."""
+        """Tras un corte en `dm_enviando`: ¿hay ya un mensaje nuestro en ese chat? None = no se puede comprobar;
+        False = el chat abrió y no hay ninguno que llegara (también si está vacío)."""
 
     def responder(self, reel_id: str, comentario_id: str, texto: str, simulado: bool) -> ResultadoRespuesta:
         """Responde en público colgando del comentario indicado y verifica que aparece."""

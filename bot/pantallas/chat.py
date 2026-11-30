@@ -432,8 +432,9 @@ def clasificar_aviso(texto: str) -> str:
 
 
 def ya_enviado(ctx: Contexto, usuario: str, user_id: str | None = None) -> bool | None:
-    """Tras un corte en `dm_enviando`: ¿hay ya un mensaje nuestro en el chat? None = no se puede comprobar.
-    (False y None acaban igual en el ejecutor, en `dudoso`: nunca se reenvía a ciegas.)"""
+    """Tras un corte en `dm_enviando`: ¿hay ya un mensaje nuestro en el chat? None = no se puede comprobar
+    (el ejecutor lo deja «dudoso»). False = el chat abrió y no hay ningún mensaje nuestro que llegara, también si
+    está vacío (auditoría 29 nov #7: el ejecutor lo trata como «no llegó», sin reenviar)."""
     try:
         if not abrir(ctx, usuario, user_id=user_id):
             return None
@@ -446,4 +447,4 @@ def ya_enviado(ctx: Contexto, usuario: str, user_id: str | None = None) -> bool 
     if ctx.aparece(propios, ctx.verificar_ms):
         # Nuestro último mensaje con aviso rojo debajo (p. ej. el bot frenó por ese aviso): no le llegó.
         return not _aviso_de(propios.nth(propios.count() - 1))
-    return None if ctx.loc(sel("chat_mensaje")).count() == 0 else False
+    return False
