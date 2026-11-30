@@ -13,6 +13,7 @@ from aiosmtpd.controller import Controller
 from aiosmtpd.smtp import AuthResult, LoginPassword
 
 USUARIO, CLAVE = "alertas.academia@gmail.com", "abcdefghijklmnop"
+CLAVE_UTF8 = "contraseña-señal"  # «Otro» servidor con una contraseña con ñ (auditoría 29 nov #16)
 
 
 @dataclass
@@ -25,7 +26,7 @@ class _Buzon:
 
 
 def _autenticar(server, session, envelope, mechanism, auth_data):
-    ok = isinstance(auth_data, LoginPassword) and auth_data.login.decode() == USUARIO and auth_data.password.decode() == CLAVE
+    ok = isinstance(auth_data, LoginPassword) and auth_data.login.decode("utf-8") == USUARIO and auth_data.password.decode("utf-8") in (CLAVE, CLAVE_UTF8)
     return AuthResult(success=ok, handled=False)  # handled=False: el servidor responde 535 como Gmail
 
 

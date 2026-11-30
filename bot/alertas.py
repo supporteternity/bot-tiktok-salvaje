@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import mimetypes
@@ -75,8 +76,14 @@ def _entrar(srv: smtplib.SMTP, usuario: str, clave: str) -> None:
         srv.ehlo_or_helo_if_needed()
     metodos = (getattr(srv, "esmtp_features", {}).get("auth") or "").upper().split()
     if "PLAIN" in metodos:
-        srv.user, srv.password = usuario, clave
-        srv.auth("PLAIN", srv.auth_plain)
+        # Auditoría 29 nov #16: smtplib codifica el usuario y la contraseña en ASCII y lanzaba UnicodeEncodeError con
+        # una ñ o un acento. Se manda AUTH PLAIN en UTF-8 (RFC 4616).
+        credencial = base64.b64encode(f"\0{usuario}\0{clave}".encode()).decode("ascii")
+        codigo, respuesta = srv.docmd("AUTH", "PLAIN " + credencial)
+        if codigo == 334:  # el servidor pide la credencial aparte
+            codigo, respuesta = srv.docmd(credencial)
+        if codigo not in (235, 503):
+            raise smtplib.SMTPAuthenticationError(codigo, respuesta)
     else:
         srv.login(usuario, clave)
 
@@ -118,6 +125,9 @@ def _enviar(asunto: str, cuerpo: str, destinatarios: list[str], adjunto: str | N
 
 def explicar_error(e: Exception) -> str:
     """El fallo de envío explicado para alguien que no es técnico."""
+    if isinstance(e, UnicodeError):
+        return ("El correo o la contraseña llevan letras que ese servidor de correo no acepta (ñ, acentos…). "
+                "Prueba con una contraseña sin esas letras o con una contraseña de aplicación.")
     if isinstance(e, smtplib.SMTPAuthenticationError):
         return ("El correo o la contraseña no son correctos. Si es Gmail, tiene que ser la «contraseña de "
                 "aplicación» de 16 letras (paso 3), no la contraseña con la que entras a Gmail, y la "
@@ -147,7 +157,7 @@ def probar_correo(datos: dict, destinatarios: list[str]) -> str | None:
                    f"{redaccion.SOLO_AVISO} amarillo = solo para que lo sepas, se arregla solo.\n"
                    f"{redaccion.RESUMEN} resumen = cada mañana, cómo le fue ayer.\n\n"
                    "No tienes que responder a este correo.", destinatarios)
-    except (OSError, smtplib.SMTPException) as e:
+    except (OSError, smtplib.SMTPException, UnicodeError) as e:  # UnicodeError: auditoría 29 nov #16
         log.warning("Prueba de correo fallida: %s", type(e).__name__)
         return explicar_error(e)
     return None
@@ -185,7 +195,7 @@ def _enviar_registrado(conn: sqlite3.Connection, clave: str, tipo_evento: str, a
         return False  # el correo falló hace poco: se espera antes de volver a intentarlo
     try:
         ok = _enviar(asunto, cuerpo, config.leer(conn, "emails_alerta"), adjunto)
-    except (OSError, smtplib.SMTPException) as e:
+    except (OSError, smtplib.SMTPException, UnicodeError) as e:  # UnicodeError: auditoría 29 nov #16
         log.error("Fallo al enviar email «%s»: %s", sin_telefonos(asunto), e)
         with conn:
             conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('alerta_fallida', ?, ?)",

@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from bot import alertas, config
 from panel import app as panel_app
-from smtp_local import CLAVE, USUARIO, ServidorLocal
+from smtp_local import CLAVE, CLAVE_UTF8, USUARIO, ServidorLocal
 
 _spec = importlib.util.spec_from_file_location(
     "probar_alertas", Path(__file__).resolve().parents[1] / "scripts" / "probar_alertas.py")
@@ -51,6 +51,32 @@ def test_contrasena_mala_no_rompe_nada_y_queda_registrado(conn, smtp):
     fila = conn.execute("SELECT detalle FROM eventos WHERE tipo = 'alerta_fallida'").fetchone()
     assert fila and fila[0].startswith("email no enviado") and "contraseña" in fila[0]
     assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'error'").fetchone()[0] == 0
+
+
+def test_contrasena_con_enie_entra_y_manda_el_correo(smtp):
+    """Auditoría 29 nov #16: con ñ o acentos en la contraseña, smtplib lanzaba UnicodeEncodeError (solo ASCII): el
+    panel daba error 500 en «Probar correo». Ahora se entra con la contraseña en UTF-8."""
+    assert alertas.probar_correo(smtp.datos(CLAVE_UTF8), ["a@b.com"]) is None
+    assert len(smtp.mensajes) == 1
+
+
+def test_contrasena_con_enie_equivocada_se_explica_sin_romper_nada(conn, smtp):
+    assert "contraseña" in alertas.probar_correo(smtp.datos("contraseña-mala-ñ"), ["a@b.com"])
+    config.guardar_secretos(smtp.datos("contraseña-mala-ñ"))
+    config.guardar(conn, "emails_alerta", ["dueno@academia.com"])
+    assert probar_alertas.forzar_cinco(conn, datetime.now(UTC))[0] is False  # no lanza: el bot sigue
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'alerta_fallida'").fetchone()[0] >= 1
+
+
+def test_un_fallo_raro_de_codificacion_tampoco_tumba_el_envio(conn, monkeypatch):
+    def rompe(*a, **k):
+        raise UnicodeEncodeError("ascii", "ñ", 0, 1, "ordinal not in range(128)")
+
+    monkeypatch.setattr(alertas, "enviar_con", rompe)
+    assert isinstance(alertas.probar_correo({}, ["a@b.com"]), str)
+    monkeypatch.setattr(alertas, "correo_configurado", lambda: True)
+    config.guardar(conn, "emails_alerta", ["dueno@academia.com"])
+    assert alertas._enviar_registrado(conn, "x", "alerta_email", "Asunto", "Cuerpo", datetime.now(UTC)) is False
 
 
 def test_guardar_un_correo_que_funciona_acaba_la_espera_por_fallos(conn, smtp):
@@ -231,6 +257,12 @@ def test_gmail_que_corta_tras_rechazar_la_clave_dice_contrasena_no_conectar(monk
             if self.intentos > 1:
                 raise smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
             raise smtplib.SMTPAuthenticationError(535, b"5.7.8 Username and Password not accepted")
+
+        def docmd(self, *a):  # AUTH PLAIN en UTF-8 (auditoría 29 nov #16): igual que auth
+            self.intentos += 1
+            if self.intentos > 1:
+                raise smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+            return 535, b"5.7.8 Username and Password not accepted"
 
         def login(self, u, c):  # lo que hacía smtplib: prueba un método y luego otro
             try:

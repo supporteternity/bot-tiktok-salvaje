@@ -111,7 +111,7 @@ def _correo(conn: sqlite3.Connection, lead_id: int, ahora: datetime) -> bool:
     )
     try:
         return alertas._enviar(asunto, cuerpo, _destinatarios(conn))
-    except (OSError, smtplib.SMTPException) as e:
+    except (OSError, smtplib.SMTPException, UnicodeError) as e:  # auditoría 29 nov #16
         log.error("Correo del lead %s no enviado: %s", lead_id, e)
         # El fallo es del correo, no del lead: ningún correo de lead se reintenta hasta pasada la espera.
         _evento(conn, CORREO_FALLO, f"lead {lead_id}: {alertas.explicar_error(e)}"[:500], ahora)
@@ -200,7 +200,7 @@ def avisar_equipo(conn: sqlite3.Connection, user_id: str, motivo: str, ahora: da
               f"Su perfil: {url_perfil(k['usuario'])}")
     try:
         alertas._enviar(asunto, cuerpo, _destinatarios(conn))
-    except (OSError, smtplib.SMTPException) as e:
+    except (OSError, smtplib.SMTPException, UnicodeError) as e:  # auditoría 29 nov #16
         log.error("Aviso al equipo no enviado: %s", e)
 
 
