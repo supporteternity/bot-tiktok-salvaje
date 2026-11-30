@@ -184,11 +184,12 @@ def test_corte_del_bot_a_mitad_del_envio_no_repite_el_mensaje(mundo, conn):
 
 
 def test_corte_antes_de_que_tiktok_lo_guardara_queda_para_revisar_sin_repetir(mundo, conn):
-    """Si tras el corte no se ve el mensaje, no se reenvía a ciegas (podría llegar dos veces): queda para revisar."""
+    """Si tras el corte no se ve el mensaje, no se reenvía a ciegas (podría llegar dos veces). Auditoría 29 nov #7: el
+    chat abrió y no hay nada nuestro, así que se le invita en público a escribir (D47) en vez de quedar «dudoso»."""
     _, falso, bucle, _ = mundo
     meter_comentario(conn, "c1", "ana", estado="dm_enviando", user_id="7001")
     correr(bucle, AHORA, lambda: estados(conn)["c1"] != "dm_enviando")
-    assert falso.enviados == [] and estados(conn)["c1"] == "dudoso"
+    assert falso.enviados == [] and estados(conn)["c1"] == "alt_pendiente"
 
 
 def test_aviso_de_ir_demasiado_rapido_frena_y_despues_sigue_solo(mundo):
@@ -243,5 +244,7 @@ def test_aviso_que_el_bot_no_conoce_lo_para_hasta_que_una_persona_reanuda(mundo)
     bucle.freno.reanudar_manual(t + timedelta(hours=1))  # la persona mira la captura y pulsa «Reanudar»
     correr(bucle, t + timedelta(hours=1), lambda: estados(conn).get("c2") in TERMINADOS)
     assert [x["u"] for x in falso.enviados] == ["7001", "7002"]  # a ana no se le repite
-    assert estados(conn)["c1"] == "dudoso"  # su mensaje tenía el aviso: queda en «Necesitan atención» del panel
+    # Su mensaje tenía el aviso: no le llegó. Auditoría 29 nov #7: como cualquier privado que no llegó (D47), se le
+    # invita en público a escribir; el privado no se repite.
+    assert estados(conn)["c1"] in ("alt_pendiente", "completado_cerrado", "completado")
     assert len(privados(falso)["7002"]) == 1
