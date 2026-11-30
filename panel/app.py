@@ -1005,14 +1005,9 @@ def crear_app() -> FastAPI:
                          "ON p.user_id = c.user_id WHERE c.id = ?", (comentario_id,)).fetchone()
         if c is None or c["ofensivo"]:
             return RedirectResponse("/registro", status_code=303)
-        momento = iso(ahora())
-        with conn:
-            ya = conn.execute("SELECT 1 FROM envios WHERE comentario_id = ? AND tipo = 'publica_manual' "
-                              "AND estado IN ('pendiente', 'enviando')", (comentario_id,)).fetchone()
-            if not ya:
-                conn.execute("INSERT INTO envios (user_id, usuario, tipo, comentario_id, creado_en, listo_desde, "
-                             "actualizado_en) VALUES (?, ?, 'publica_manual', ?, ?, ?, ?)",
-                             (c["user_id"], c["usuario"], comentario_id, momento, momento, momento))
+        from bot import reglas
+
+        reglas.pedir_publica_a_mano(conn, comentario_id, c["user_id"], c["usuario"], iso(ahora()))
         return RedirectResponse(f"/registro?publica={c['usuario']}", status_code=303)
 
     @app.post("/registro/privado/{user_id}")
@@ -1022,13 +1017,9 @@ def crear_app() -> FastAPI:
         k = conn.execute("SELECT usuario FROM contactos WHERE user_id = ?", (user_id,)).fetchone()
         if k is None:
             return RedirectResponse("/registro", status_code=303)
-        momento = iso(ahora())
-        with conn:
-            ya = conn.execute("SELECT 1 FROM envios WHERE user_id = ? AND tipo = 'dm_manual' "
-                              "AND estado IN ('pendiente', 'enviando')", (user_id,)).fetchone()
-            if not ya:
-                conn.execute("INSERT INTO envios (user_id, usuario, tipo, creado_en, listo_desde, actualizado_en) "
-                             "VALUES (?, ?, 'dm_manual', ?, ?, ?)", (user_id, k["usuario"], momento, momento, momento))
+        from bot import reglas
+
+        reglas.pedir_privado_a_mano(conn, user_id, k["usuario"], iso(ahora()))
         return RedirectResponse(f"/registro?pedido={k['usuario']}", status_code=303)
 
     @app.get("/registro.csv")

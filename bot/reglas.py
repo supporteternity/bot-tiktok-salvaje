@@ -264,6 +264,27 @@ def siguiente(conn: sqlite3.Connection, ahora: datetime, sin_mirar_desde: dateti
     return None
 
 
+def pedir_publica_a_mano(conn: sqlite3.Connection, comentario_id: str, user_id: str, usuario: str, momento: str) -> bool:
+    """Botón «Comentar en público ahora»: lo pone en cola si no hay ya uno pendiente para ese comentario. La
+    comprobación y la escritura son una sola sentencia (auditoría 29 nov #23: con un doble clic salían dos)."""
+    with conn:
+        return conn.execute(
+            "INSERT INTO envios (user_id, usuario, tipo, comentario_id, creado_en, listo_desde, actualizado_en) "
+            "SELECT ?, ?, 'publica_manual', ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM envios WHERE comentario_id = ? "
+            "AND tipo = 'publica_manual' AND estado IN ('pendiente', 'enviando'))",
+            (user_id, usuario, comentario_id, momento, momento, momento, comentario_id)).rowcount == 1
+
+
+def pedir_privado_a_mano(conn: sqlite3.Connection, user_id: str, usuario: str, momento: str) -> bool:
+    """Botón «Enviar mensaje privado ahora»: como `pedir_publica_a_mano`, una sola sentencia (auditoría 29 nov #23)."""
+    with conn:
+        return conn.execute(
+            "INSERT INTO envios (user_id, usuario, tipo, creado_en, listo_desde, actualizado_en) "
+            "SELECT ?, ?, 'dm_manual', ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM envios WHERE user_id = ? "
+            "AND tipo = 'dm_manual' AND estado IN ('pendiente', 'enviando'))",
+            (user_id, usuario, momento, momento, momento, user_id)).rowcount == 1
+
+
 TABLAS_DE_PERSONA = ("comentarios", "mensajes", "envios", "leads")
 
 

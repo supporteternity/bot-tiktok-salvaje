@@ -217,7 +217,10 @@ def marcar_hablado(conn: sqlite3.Connection, lead_id: int, vendedor: str, ahora:
     vendedor = vendedor.strip()[:60] or None
     listo = ahora + timedelta(hours=config.leer(conn, "seguimiento_espera_h"))
     with conn:
-        conn.execute("UPDATE leads SET hablado_en = ?, vendedor = ? WHERE id = ?", (iso(ahora), vendedor, lead_id))
+        # Auditoría 29 nov #23: la comprobación va en la misma escritura. Con un doble clic, solo uno la gana.
+        if conn.execute("UPDATE leads SET hablado_en = ?, vendedor = ? WHERE id = ? AND hablado_en IS NULL",
+                        (iso(ahora), vendedor, lead_id)).rowcount != 1:
+            return
         conn.execute("UPDATE contactos SET etapa = 'D' WHERE user_id = ?", (lead["user_id"],))
         conn.execute("INSERT INTO envios (user_id, usuario, tipo, creado_en, listo_desde, actualizado_en) "
                      "VALUES (?, ?, 'seguimiento', ?, ?, ?)",

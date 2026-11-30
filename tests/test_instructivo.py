@@ -13,7 +13,7 @@ from bot import alertas, bandeja, config, ejecutor, leads, reglas, textos
 from bot.bucle import Bucle
 from bot.freno import Freno
 from bot.pantallas import ChatEnLista, ChatLeido, ErrorPantalla, MensajeChat
-from conftest import AHORA, meter_comentario
+from conftest import AHORA, iso, meter_comentario
 from test_estados import PantallasFalsas, RitmoLibre, estado, hasta_parar
 
 
@@ -674,3 +674,62 @@ def test_chat_con_cabecera_vacia_se_reconoce_por_el_id_y_no_se_pierde(todo):
     p.leidos["0:1:111:222"] = leido("pepe", "hola")
     lector.leer(AHORA)  # la próxima vez sí sale el @: se atiende
     assert conn.execute("SELECT COUNT(*) FROM envios WHERE usuario = 'pepe'").fetchone()[0] == 1
+
+
+# ---------------------------------------------------------------- auditoría 29 nov #23: doble clic
+
+
+def _lead(conn):
+    with conn:
+        conn.execute("INSERT INTO contactos (user_id, usuario) VALUES ('1', 'ana')")
+        conn.execute("INSERT INTO leads (user_id, usuario, telefono, creado_en) VALUES ('1', 'ana', '8015551234', ?)",
+                     (iso(AHORA),))
+    return conn.execute("SELECT id FROM leads").fetchone()[0]
+
+
+def test_ya_hable_con_la_persona_dos_veces_a_la_vez_programa_un_solo_seguimiento(conn, monkeypatch):
+    """Doble clic o dos pestañas en «Ya hablé con la persona»: se comprobaba y después se escribía, sin que fuera
+    atómico, y salían dos «¿cómo te fue?» al mismo lead."""
+    import time
+
+    from bot import db
+
+    lid = _lead(conn)
+    leer = config.leer
+
+    def lento(c, clave):
+        if clave == "seguimiento_espera_h":
+            time.sleep(0.1)  # ensancha la ventana entre la comprobación y la escritura
+        return leer(c, clave)
+
+    monkeypatch.setattr(config, "leer", lento)
+    hilos = [threading.Thread(target=lambda: leads.marcar_hablado(db.conectar(hilos=True), lid, "Luis", AHORA))
+             for _ in range(2)]
+    [h.start() for h in hilos]
+    [h.join() for h in hilos]
+    assert conn.execute("SELECT COUNT(*) FROM envios WHERE tipo = 'seguimiento'").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'hablado'").fetchone()[0] == 1
+
+
+def test_comentar_en_publico_ahora_dos_veces_a_la_vez_pone_uno_solo_en_cola(conn):
+    from bot import db
+
+    meter_comentario(conn, "c1", "ana", user_id="1")
+    resultados = []
+    hilos = [threading.Thread(target=lambda: resultados.append(
+        reglas.pedir_publica_a_mano(db.conectar(hilos=True), "c1", "1", "ana", iso(AHORA)))) for _ in range(8)]
+    [h.start() for h in hilos]
+    [h.join() for h in hilos]
+    assert conn.execute("SELECT COUNT(*) FROM envios WHERE tipo = 'publica_manual'").fetchone()[0] == 1
+    assert sorted(resultados) == [False] * 7 + [True]
+
+
+def test_enviar_privado_ahora_dos_veces_a_la_vez_pone_uno_solo_en_cola(conn):
+    from bot import db
+
+    meter_comentario(conn, "c1", "ana", user_id="1")
+    hilos = [threading.Thread(target=lambda: reglas.pedir_privado_a_mano(db.conectar(hilos=True), "1", "ana",
+                                                                         iso(AHORA))) for _ in range(8)]
+    [h.start() for h in hilos]
+    [h.join() for h in hilos]
+    assert conn.execute("SELECT COUNT(*) FROM envios WHERE tipo = 'dm_manual'").fetchone()[0] == 1
