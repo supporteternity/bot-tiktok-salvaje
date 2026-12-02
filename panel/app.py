@@ -787,7 +787,7 @@ def crear_app() -> FastAPI:
             "recordatorio_cada_dias": form.get("recordatorio_cada_dias", str(cfg["recordatorio_cada_dias"])).strip(),
             "leer_bandeja": form.get("leer_bandeja") == "1",
             "max_respuestas_auto": form.get("max_respuestas_auto", str(cfg["max_respuestas_auto"])).strip(),
-            # 1 dic (decisión del usuario): intentos del privado antes de la respuesta pública «escríbeme» (1–5).
+            # 1 dic (decisión del usuario): intentos del privado antes de la respuesta pública «escríbeme» (1–3).
             "intentos_dm_antes_de_publica": form.get("intentos_dm_antes_de_publica",
                                                      str(cfg["intentos_dm_antes_de_publica"])).strip(),
             "palabras_humano": _lineas(form.get("palabras_humano", "\n".join(cfg["palabras_humano"]))),

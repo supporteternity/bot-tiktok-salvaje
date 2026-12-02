@@ -1,4 +1,4 @@
-"""1 dic (decisión del usuario): «si TikTok no deja mandar el privado 3 veces (5 como máximo), que se le conteste al
+"""1 dic (decisión del usuario): «si TikTok no deja mandar el privado 3 veces (3 como máximo; antes 5), que se le conteste al
 comentario diciéndole que envíe mensaje pidiendo la info. Que el bot no se frene por eso ni por ninguna razón».
 
 El privado que no sale tras `intentos_dm_antes_de_publica` intentos pasa a la respuesta pública de privados cerrados
@@ -74,11 +74,11 @@ def con_fallos(entorno):  # noqa: F811
 # ---------------------------------------------------------------- la clave de configuración
 
 
-def test_clave_intentos_dm_antes_de_publica_por_defecto_3_y_entre_1_y_5(conn):
+def test_clave_intentos_dm_antes_de_publica_por_defecto_3_y_entre_1_y_3(conn):
     assert config.leer(conn, "intentos_dm_antes_de_publica") == 3
-    config.guardar(conn, "intentos_dm_antes_de_publica", 5)
+    config.guardar(conn, "intentos_dm_antes_de_publica", 3)
     config.guardar(conn, "intentos_dm_antes_de_publica", 1)
-    for malo in (0, 6, "3", True):
+    for malo in (0, 4, 5, "3", True):  # 1 dic: 3 como mucho (antes 5)
         with pytest.raises(config.ErrorConfig):
             config.guardar(conn, "intentos_dm_antes_de_publica", malo)
 
@@ -106,17 +106,18 @@ def test_aviso_3_veces_en_el_privado_se_le_contesta_en_publico_con_el_texto_de_p
     assert modo(conn) == "activo"
 
 
-def test_con_intentos_5_se_insiste_5_veces_antes_de_la_publica(con_fallos):
+def test_un_5_guardado_antes_del_1dic_solo_insiste_3_veces(con_fallos):
     conn, p, r, ej = con_fallos
-    config.guardar(conn, "intentos_dm_antes_de_publica", 5)
+    with conn:  # el máximo de antes; ya no se puede guardar, pero puede estar en la base del cliente
+        conn.execute("INSERT OR REPLACE INTO config (clave, valor, actualizado_en) "
+                     "VALUES ('intentos_dm_antes_de_publica', '5', ?)", (AHORA.isoformat(),))
     p.fallos["envio"] = aviso_sin_enviar()
     meter_comentario(conn, "c1", "ana")
-    t = intentar(ej, 4)
-    assert estado(conn, "c1") == "error" and fila(conn, "c1")["intentos"] == 4
-    assert not ej.paso(t + timedelta(minutes=89)).trabajo  # la 4.ª espera también es de 90 min
-    intentar(ej, 1, t + timedelta(minutes=90))
-    assert estado(conn, "c1") == "alt_pendiente" and "falló 5 veces" in fila(conn, "c1")["ultimo_error"]
-    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'aviso_tiktok'").fetchone()[0] == 5
+    t = intentar(ej, 2)
+    assert estado(conn, "c1") == "error" and fila(conn, "c1")["intentos"] == 2
+    intentar(ej, 1, t + timedelta(minutes=30))
+    assert estado(conn, "c1") == "alt_pendiente" and "falló 3 veces" in fila(conn, "c1")["ultimo_error"]
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'aviso_tiktok'").fetchone()[0] == 3
 
 
 def test_con_intentos_1_va_a_publica_al_primer_fallo(con_fallos):
@@ -304,10 +305,10 @@ def test_fallo_inesperado_con_un_envio_de_la_bandeja_se_reintenta_y_queda_en_el_
 
     monkeypatch.setattr(textos, "preparar", roto)
     t = AHORA
-    for espera in (0, 10, 30, 90):
+    for espera in (0, 10, 30):  # 1 dic: 3 intentos en total como mucho (antes 4)
         t += timedelta(minutes=espera, seconds=1)
         ej.paso(t)
     e = conn.execute("SELECT estado, intentos, ultimo_error FROM envios").fetchone()
-    assert e["estado"] == "error_final" and e["intentos"] == 4 and "campo" in e["ultimo_error"]
+    assert e["estado"] == "error_final" and e["intentos"] == 3 and "campo" in e["ultimo_error"]
     assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'error' AND detalle LIKE '%@ana%'").fetchone()[0] == 1
     assert modo(conn) == "activo"

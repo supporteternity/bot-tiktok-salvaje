@@ -351,6 +351,10 @@ def _enviar(ctx: Contexto, usuario: str, texto: str, simulado: bool, solo_si_nue
     if not abrir(ctx, usuario, user_id=user_id, aceptar=not simulado):
         return "cerrado"
 
+    # 30 nov / 1 dic: antes de mirar nada, a que salga la lista de mensajes y un momento para que el chat se asiente
+    # (con la cuenta de empresa termina de cargar tarde). Así lo que se cuenta aquí ya es el chat entero.
+    ctx.aparece(ctx.loc(sel("chat_lista_mensajes")), ESPERA_LISTA_MS)
+    ctx.pagina.wait_for_timeout(ASENTAR_ANTES_DE_ESCRIBIR_MS)
     propios = _propios(ctx)
     if solo_si_nuevo:
         ctx.aparece(ctx.loc(sel("chat_mensaje")), 3_000)  # la lista de mensajes puede tardar un poco en salir
@@ -361,7 +365,13 @@ def _enviar(ctx: Contexto, usuario: str, texto: str, simulado: bool, solo_si_nue
             log.info("Hay mensajes nuestros con @%s pero ninguno con enlace: se le manda el enlace", usuario)
     antes = propios.count()
     editor = ctx.loc(sel("chat_editor")).first
-    _escribir(ctx, editor, texto)
+    try:
+        _escribir(ctx, editor, texto, propios, antes)
+    except SalioAMedias:
+        # 1 dic: algo salió ya. Nunca se vuelve a escribir ni a reintentar: «dudoso» (el ejecutor no lo reenvía y le
+        # contesta en público para que escriba; cuando escriba, recibe el enlace en esa conversación).
+        log.warning("Mientras se escribía a @%s salió un trozo del mensaje: no se vuelve a escribir", usuario)
+        return "dudoso"
 
     if simulado:  # modo de prueba: todo menos pulsar enviar
         vaciar(ctx, editor)
@@ -408,17 +418,54 @@ def _enviar(ctx: Contexto, usuario: str, texto: str, simulado: bool, solo_si_nue
     return resultado
 
 
-def _escribir(ctx: Contexto, editor, texto: str) -> None:
+class SalioAMedias(Exception):
+    """Mientras se tecleaba salió al chat un trozo del texto (1 dic). `_enviar` lo convierte en «dudoso»."""
+
+
+def _texto_de(mensaje) -> str:
+    caja = mensaje.locator(sel("chat_mensaje_texto").css)
+    return normalizar(caja.first.inner_text()) if caja.count() else ""
+
+
+def _ultimo_propio(propios) -> str:
+    n = propios.count()
+    return _texto_de(propios.nth(n - 1)) if n else ""
+
+
+def _salio_un_trozo(propios, antes: int, ultimo_antes: str, texto: str, editor) -> bool:
+    """¿Salió ya al chat un trozo de `texto`? Sí solo si hay más mensajes nuestros que antes de teclear Y en el cuadro ya
+    no está el texto entero (lo que sale, se va del cuadro) Y el último mensaje nuestro es un trozo del texto Y no es el
+    mismo que ya era el último antes. Un mensaje viejo que carga tarde no cuenta (auditoría 1 dic)."""
+    if propios is None or propios.count() <= antes or escrito_bien(editor, texto):
+        return False
+    ultimo = _ultimo_propio(propios)
+    return bool(ultimo) and ultimo != ultimo_antes and normalizar(texto).startswith(ultimo)
+
+
+def _escribir(ctx: Contexto, editor, texto: str, propios=None, antes: int = 0) -> None:
     """Escribe el texto en el chat y comprueba que quedó tal cual. 30 nov (primer día con el cliente, cuenta de
-    empresa): el chat termina de cargar mientras se teclea y se pierden letras. Antes de teclear se deja asentar
-    el chat; si aun así no coincide, se borra y se teclea otra vez UNA vez. Si sigue sin coincidir, el error dice
-    qué quedó escrito (para soporte)."""
-    ctx.aparece(ctx.loc(sel("chat_lista_mensajes")), ESPERA_LISTA_MS)
-    ctx.pagina.wait_for_timeout(ASENTAR_ANTES_DE_ESCRIBIR_MS)
+    empresa): el chat termina de cargar mientras se teclea y se pierden letras (la espera a que se asiente la hace
+    `_enviar`, antes de contar los mensajes). Si no coincide, se borra y se teclea otra vez UNA vez. Si sigue sin
+    coincidir, el error dice qué quedó escrito (para soporte).
+    1 dic (mensajes repetidos del cliente): si mientras se tecleaba salió al chat un trozo del texto, se lanza
+    `SalioAMedias`: no se vuelve a teclear NUNCA (a nadie le llega el mismo mensaje dos veces). Se mira antes que el
+    vigía (un aviso de TikTok no puede taparlo) y antes de cada tecleo nuevo."""
+    ultimo_antes = _ultimo_propio(propios) if propios is not None else ""
+
+    def comprobar() -> None:
+        if _salio_un_trozo(propios, antes, ultimo_antes, texto, editor):
+            try:
+                vaciar(ctx, editor)  # lo que quede en el cuadro no se manda
+            except Exception as e:  # noqa: BLE001 — da igual: lo que importa es no volver a escribir
+                log.warning("No se pudo vaciar el cuadro tras salir un trozo: %s", e)
+            raise SalioAMedias()
+
     for intento in range(INTENTOS_ESCRIBIR):
+        comprobar()
         if normalizar(editor.inner_text()):
             vaciar(ctx, editor)  # borrador de otra vez (o el intento anterior): fuera
         teclear(ctx, editor, texto)
+        comprobar()
         ctx.revisar()
         if escrito_bien(editor, texto):
             return
@@ -545,5 +592,9 @@ def ya_enviado(ctx: Contexto, usuario: str, user_id: str | None = None) -> bool 
     propios = _propios(ctx)
     if ctx.aparece(propios, ctx.verificar_ms):
         # Nuestro último mensaje con aviso rojo debajo (p. ej. el corte fue por ese aviso): no le llegó.
-        return not _aviso_de(propios.nth(propios.count() - 1))
+        if _aviso_de(propios.nth(propios.count() - 1)):
+            return False
+        # Auditoría 1 dic: un mensaje nuestro cualquiera (un trozo sin enlace, un «hola» del equipo) no prueba que le
+        # llegara el privado. Solo cuenta si alguno lleva el enlace; si no, «no llegó» (nunca se reenvía a ciegas).
+        return _con_enlace(propios)
     return False

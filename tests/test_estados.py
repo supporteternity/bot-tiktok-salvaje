@@ -225,7 +225,11 @@ def test_tiktok_no_deja_enviar_se_le_contesta_en_publico_y_al_escribir_recibe_el
     cfg = config.leer_todo(conn)
     d = conversacion.decidir(k["etapa"], False, 0, set(), None, ["INFO"], cfg)
     assert d.respuesta == "dm"
-    with conn:
+    with conn:  # lo que hace la bandeja: apunta lo que escribió y pide el enlace
+        escribio = ejecutor.iso(ejecutor._fecha(conn.execute("SELECT MAX(creado_en) FROM mensajes").fetchone()[0])
+                                + timedelta(seconds=1))
+        conn.execute("INSERT INTO mensajes (user_id, de, texto, creado_en) VALUES (?, 'persona', 'INFO', ?)",
+                     (k["user_id"], escribio))
         conn.execute("INSERT INTO envios (user_id, usuario, tipo, creado_en, listo_desde, actualizado_en) "
                      "VALUES (?, 'ana', 'dm', ?, ?, ?)", (k["user_id"], *(ejecutor.iso(AHORA),) * 3))
     p.envio = "enviado"

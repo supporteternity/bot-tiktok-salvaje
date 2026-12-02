@@ -214,7 +214,7 @@ RANGOS: dict[str, tuple[int, int]] = {
     "caducidad_dias": (0, 3650),          # 0 = sin límite; como mucho 10 años
     "recordatorio_cada_dias": (0, 365),   # 0 = nunca
     "max_respuestas_auto": (0, 50),
-    "intentos_dm_antes_de_publica": (1, 5),  # 1 dic (decisión del usuario)
+    "intentos_dm_antes_de_publica": (1, 3),  # 1 dic (decisión del usuario): 3 como mucho
     "seguimiento_espera_h": (0, 720),     # como mucho 30 días
 }
 

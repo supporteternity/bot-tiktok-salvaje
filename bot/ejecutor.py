@@ -2,7 +2,7 @@
 
 Cada llamada a `paso(ahora)` hace COMO MUCHO UNA acción de escritura en TikTok, en este orden:
 1. Recuperar un comentario que se quedó en `dm_enviando` (corte a mitad de envío): nunca reenvía a ciegas.
-2. Pasar a `en_cola` los `error` cuya espera de reintento (10/30/90 min) ya pasó.
+2. Pasar a `en_cola` los `error` cuya espera de reintento (10/30 min; 90 min la 3.ª de una respuesta pública) ya pasó.
 3. §17: mensajes privados de la tabla `envios` (respuestas en la conversación, seguimiento, bienvenida). Las
    respuestas en la conversación van primero: el instructivo pide contestar «de inmediato».
 4. Respuestas públicas pendientes (`resp_pendiente`, `alt_pendiente`, `rec_pendiente`), si el ritmo deja.
@@ -10,7 +10,7 @@ Cada llamada a `paso(ahora)` hace COMO MUCHO UNA acción de escritura en TikTok,
    Antes de mandar el enlace se mira el chat (D36): si ya hay mensajes nuestros, no se manda otra vez.
 
 1 dic (decisión del usuario): nada deja la cola parada. Un privado que no sale tras `intentos_dm_antes_de_publica`
-intentos (3; como mucho 5) pasa a la respuesta pública de privados cerrados («escríbenos», D47); una respuesta pública
+intentos (3 como mucho) pasa a la respuesta pública de privados cerrados («escríbenos», D47); una respuesta pública
 que sigue fallando acaba en `error_final`; un fallo inesperado del propio bot con un comentario o un envío cuenta como
 un intento de ese comentario o envío, y el bot sigue con los demás.
 """
@@ -48,8 +48,17 @@ CHAT_SIN_CONFIRMAR = "chat_sin_confirmar"
 # Respuestas públicas pendientes de un comentario (cada una con sus propios reintentos).
 PENDIENTES_PUBLICAS = ("resp_pendiente", "alt_pendiente", "rec_pendiente")
 # 1 dic (decisión del usuario): intentos del privado a quien comentó antes de contestarle en público «mándame mensaje»
-# (clave `intentos_dm_antes_de_publica`: 3 por defecto, 5 como máximo).
-INTENTOS_DM = (1, 5)
+# (clave `intentos_dm_antes_de_publica`: 3 por defecto y como máximo; antes hasta 5).
+INTENTOS_DM = (1, 3)
+# 1 dic (decisión del usuario): los mensajes privados de la conversación (bienvenida, seguimiento, a mano…) también
+# se intentan 3 veces en total como mucho (antes 4: el primero y 3 reintentos).
+INTENTOS_ENVIO = 3
+# 1 dic (de raíz, mensajes seguidos a una misma persona en el CSV del cliente): el bot nunca le manda dos privados a la
+# misma persona con menos de esto entre uno y otro, salvo que ella haya escrito entre medias (o que el dueño lo pida a
+# mano desde el Registro). Cada privado que sale (o que pudo salir) queda en `mensajes` (de = 'bot').
+ENTRE_PRIVADOS = reglas.ENTRE_PRIVADOS
+RECHAZADO = reglas.PRIVADO_RECHAZADO  # clase en `mensajes` de un privado que TikTok no dejó pasar (7195)
+SIMULADO = reglas.PRIVADO_SIMULADO  # clase en `mensajes` de un privado del modo de prueba (no salió)
 
 
 def id_tiktok(user_id: str | None) -> str | None:
@@ -140,6 +149,10 @@ class Ejecutor:
         # 2. errores cuya espera ya pasó → vuelven a la cola
         for f in self.conn.execute("SELECT id FROM comentarios WHERE estado = 'error'").fetchall():
             c = self._comentario(f["id"])
+            if c["intentos"] >= self._intentos_dm():
+                # Auditoría 1 dic: fila de antes del cambio (cuando se podía insistir hasta 5): ya agotó sus intentos.
+                self._privado_a_publica(c, c["intentos"], c["ultimo_error"] or "sin detalle", ahora)
+                continue
             if self._listo(c, ahora):
                 self._estado(c["id"], "en_cola", ahora)
 
@@ -276,6 +289,15 @@ class Ejecutor:
             if not perfil.puede_mensaje:
                 return self._cerrado(c, ahora)
 
+            if not cfg["modo_prueba"] and self._privado_reciente(c["user_id"], ahora) is not None:
+                # 1 dic (de raíz): el bot le acaba de escribir (p. ej. mientras se abría su perfil) y no ha contestado:
+                # no se le escribe ahora. Vuelve a la cola sin contar intento; `reglas.evaluar` lo deja esperar hasta
+                # que pasen los 30 min (auditoría 1 dic: cerrarlo como «ya habíamos hablado» la dejaba sin enlace).
+                log.info("@%s: el bot le escribió hace menos de %s min; su comentario espera",
+                         c["usuario"], int(ENTRE_PRIVADOS.total_seconds() // 60))
+                self._estado(cid, "en_cola", ahora)
+                self.ritmo.hecho("perfil", ahora)
+                return Paso(True, comentario_id=cid)
             texto_id, texto = textos.preparar(self.conn, "dm", perfil.nombre or c["nombre"], c["reel_id"], self.rng)
             self._estado(cid, "dm_enviando", ahora)  # ANTES de pulsar enviar (§6)
             # D36: si ya tiene el enlace en el chat, no se repite (también a quien nunca le llegó, 27 nov).
@@ -306,13 +328,7 @@ class Ejecutor:
 
         self.freno.accion_ok()
         if resultado == "ya_hablado":  # D36: ya tenía mensajes nuestros (ManyChat, el equipo…): sin enlace otra vez
-            hay = self._hay_textos("recordatorio") and not c["ofensivo"]
-            with db.junto(self.conn):
-                self._accion("perfil", c, "ya_hablado", ahora)
-                reglas.marcar_contactado(self.conn, c["user_id"], "ya_hablado", ahora, c["reel_id"])
-                self._estado(cid, "rec_pendiente" if hay else "completado", ahora, intentos=0)
-            self.ritmo.hecho("perfil", ahora)
-            return Paso(True, comentario_id=cid)
+            return self._ya_hablado(c, ahora)
         if resultado == "dudoso":
             # Pulsó enviar pero el mensaje no quedó en el chat. Visto con TikTok real (26 nov): TikTok rechaza
             # algunos primeros mensajes a desconocidos («no se envió para proteger nuestra comunidad», código 7195).
@@ -323,6 +339,8 @@ class Ejecutor:
                 if rechazado:  # en el mismo grupo que su «dudoso» (auditoría 29 nov #15)
                     self._apuntar_rechazo(c["usuario"], ahora)
                 self._accion("dm", c, "dudoso", ahora, texto_id, seguidor=seguidor)
+                if not cfg["modo_prueba"] and not rechazado:  # 7195: no le llegó
+                    self._apuntar_privado(c["user_id"], texto, ahora)
                 reglas.marcar_contactado(self.conn, c["user_id"], NO_ENTREGADO, ahora, c["reel_id"])
                 self._estado(cid, self._tras_cerrado(c), ahora, intentos=0,
                              ultimo_error="TikTok no dejó enviar el mensaje privado: se le invita en público a escribir")
@@ -333,6 +351,8 @@ class Ejecutor:
 
         with db.junto(self.conn):
             self._accion("dm", c, "simulado" if cfg["modo_prueba"] else "ok", ahora, texto_id, seguidor=seguidor)
+            if not cfg["modo_prueba"]:
+                self._apuntar_privado(c["user_id"], texto, ahora)
             self._dm_enviado(c, cfg, ahora)
         textos.marcar_usado(self.conn, texto_id)
         self.ritmo.hecho("dm", ahora)
@@ -460,6 +480,8 @@ class Ejecutor:
         with db.junto(self.conn):
             if visto:
                 self._accion("dm", c, "simulado" if cfg["modo_prueba"] else "ok", ahora)
+                if not cfg["modo_prueba"]:
+                    self._apuntar_privado(c["user_id"], "(privado comprobado tras un corte)", ahora)
                 self._dm_enviado(c, cfg, ahora)
             elif visto is False:
                 # Auditoría 29 nov #7: el chat abre y no hay ningún mensaje nuestro que llegara (corte antes de escribir,
@@ -569,6 +591,10 @@ class Ejecutor:
         """Corte a mitad de un envío → dudoso (nunca se reenvía a ciegas). Después, el siguiente pendiente que ya
         toque: primero las respuestas en la conversación, luego seguimientos y bienvenidas."""
         with self.conn:
+            # Pudo salir: cuenta para el tope de privados seguidos (ENTRE_PRIVADOS).
+            self.conn.execute("INSERT INTO mensajes (user_id, de, texto, clase, creado_en) SELECT user_id, 'bot', "
+                              "'(corte durante el envío)', tipo, ? FROM envios WHERE estado = 'enviando' AND tipo != ?",
+                              (iso(ahora), PUBLICA_A_MANO))
             self.conn.execute("UPDATE envios SET estado = 'dudoso', ultimo_error = 'corte durante el envío', "
                               "actualizado_en = ? WHERE estado = 'enviando'", (iso(ahora),))
         filas = self.conn.execute(
@@ -650,10 +676,10 @@ class Ejecutor:
         return Paso(True, comentario_id=c["id"])
 
     def _intento_fallido(self, e: sqlite3.Row, nota: str, ahora: datetime) -> None:
-        """Un envío que falló ANTES de pulsar enviar: se reintenta tras 10/30/90 min y después queda en error_final.
+        """Un envío que falló ANTES de pulsar enviar: se reintenta tras 10/30 min; al 3.er fallo queda en error_final.
         A mano no se reintenta solo: se ve en el Registro y la persona decide si pulsa otra vez."""
         intentos = e["intentos"] + 1
-        if e["tipo"] == A_MANO or intentos > MAX_REINTENTOS:
+        if e["tipo"] == A_MANO or intentos >= INTENTOS_ENVIO:
             with db.junto(self.conn):
                 self._envio_estado(e["id"], "error_final", ahora, intentos=intentos, ultimo_error=nota)
                 # 1 dic: que no se pierda en silencio: queda en el registro para que una persona lo mande a mano.
@@ -683,6 +709,16 @@ class Ejecutor:
                 tipo == "dm" and k["contactado"] and k["resultado"] in reglas.CON_INFO):
             self._envio_estado(e["id"], "cancelado", ahora, ultimo_error="ya no hace falta")
             return Paso(True)
+        if tipo != A_MANO and e["intentos"] >= INTENTOS_ENVIO:
+            # Auditoría 1 dic: fila de antes del cambio (tenía un 4.º intento): ya agotó sus intentos.
+            self._intento_fallido(dict(e, intentos=e["intentos"] - 1), e["ultimo_error"] or "sin detalle", ahora)
+            return Paso(True)
+        if tipo != A_MANO and not cfg["modo_prueba"]:
+            hasta = self._privado_reciente(k["user_id"], ahora)
+            if hasta is not None:
+                # 1 dic (de raíz): el bot le acaba de escribir y no ha contestado: este espera (sin contar intento).
+                self._envio_estado(e["id"], "pendiente", ahora, listo_desde=iso(hasta))
+                return Paso(True)
         vendedor = None
         if tipo == "seguimiento":
             lead = self.conn.execute("SELECT vendedor FROM leads WHERE user_id = ? AND hablado_en IS NOT NULL "
@@ -713,7 +749,7 @@ class Ejecutor:
                     self._envio_estado(e["id"], "pendiente", ahora)
                 return Paso(True, freno=freno)
             # 1 dic: el bot sigue. Si no se llegó a pulsar enviar, cuenta como un intento fallido y se reintenta con las
-            # esperas de siempre (10/30/90 min; después error_final). A mano no se reintenta solo (D51). Si ya se
+            # esperas de siempre (10/30 min; al 3.er fallo error_final). A mano no se reintenta solo (D51). Si ya se
             # había pulsado, se queda en «enviando» y la vuelta siguiente lo deja «dudoso» (nunca se reenvía a ciegas).
             if getattr(aviso, "sin_enviar", False):
                 self._intento_fallido(e, f"aviso de TikTok ({aviso.clase}): {aviso.detalle}"[:500], ahora)
@@ -743,7 +779,8 @@ class Ejecutor:
         self.freno.accion_ok()
         # TikTok contestó 7195: como «no llegó». El de una bienvenida (primer privado a quien no escribió, auditoría
         # 29 nov #6) queda en el registro y la persona no queda atendida. 1 dic: ya no pausa los privados.
-        rechazada = resultado == "bloqueado" and tipo == "bienvenida"
+        bloqueado = resultado == "bloqueado"
+        rechazada = bloqueado and tipo == "bienvenida"
         if resultado == "bloqueado":
             resultado = "dudoso"
         if resultado in ("cerrado", "ya_hablado"):
@@ -762,8 +799,10 @@ class Ejecutor:
                 "INSERT INTO acciones (tipo, texto_id, resultado, hecho_en, seguidor, duracion_ms) VALUES (?, ?, ?, ?, ?, ?)",
                 (accion, texto_id, "dudoso" if resultado == "dudoso" else ("simulado" if cfg["modo_prueba"] else "ok"),
                  iso(ahora), int(seguidor), self._ms()))
+            # «rechazado»: TikTok no lo dejó pasar (7195), no le llegó: no cuenta para ENTRE_PRIVADOS.
             self.conn.execute("INSERT INTO mensajes (user_id, de, texto, clase, creado_en) VALUES (?, 'bot', ?, ?, ?)",
-                              (k["user_id"], texto, tipo, iso(ahora)))
+                              (k["user_id"], texto, SIMULADO if cfg["modo_prueba"] else (RECHAZADO if bloqueado else tipo),
+                               iso(ahora)))
             # Auditoría 28 nov: si salió bien tras reintentos, fuera la nota del error anterior (seguía en el Registro).
             self._envio_estado(e["id"], final, ahora, **({} if final == "dudoso" else {"ultimo_error": None}))
             if tipo in ("dm", A_MANO, "bienvenida") and final != "dudoso":
@@ -785,7 +824,7 @@ class Ejecutor:
         Si para al bot (captcha, verificación, sesión, cuenta de empresa): el comentario se queda donde estaba, sin
         contar intento, y sigue cuando una persona lo reanude (si fue ANTES de pulsar enviar, vuelve a la cola).
         1 dic: los demás avisos ya no paran al bot. La acción cortada cuenta como un intento fallido
-        (`_intento_comentario`): se reintenta con las esperas de siempre (10/30/90 min); un privado que no sale tras
+        (`_intento_comentario`): se reintenta con las esperas de siempre (10/30 min; las públicas también 90 min); un privado que no sale tras
         `intentos_dm_antes_de_publica` intentos pasa a la respuesta pública de privados cerrados, y una respuesta
         pública que sigue fallando acaba en `error_final`. Así no se pierde ni se queda atascado, y no se repite sin fin. Si ya se había pulsado enviar, lo resuelve la
         recuperación (nunca se reenvía a ciegas) o ya quedó «dudoso». La siguiente acción espera su turno normal."""
@@ -816,6 +855,8 @@ class Ejecutor:
         # enviar (no se abrió el chat, no se pudo escribir…): entonces seguro que no salió y se reintenta.
         if c["estado"] != "dm_enviando" or getattr(error, "sin_enviar", False):
             self._intento_comentario(c, detalle[:500], ahora)
+        else:
+            self.ritmo.hecho("perfil", ahora)  # auditoría 1 dic: la recuperación espera su turno, no al momento
         freno = self.freno.error_tecnico(f"{cid}: {detalle}", captura, ahora)
         return Paso(True, freno=freno, comentario_id=cid)
 
@@ -823,7 +864,7 @@ class Ejecutor:
         """Un intento fallido de la acción de un comentario (aviso de TikTok o error), ANTES de pulsar enviar.
         - Respuesta pública pendiente: se reintenta (10/30/90 min) y, si sigue fallando, `error_final` (no se puede
           hacer más; el bot sigue con los demás).
-        - Mensaje privado: 1 dic (decisión del usuario), tras `intentos_dm_antes_de_publica` intentos (3; como mucho 5)
+        - Mensaje privado: 1 dic (decisión del usuario), tras `intentos_dm_antes_de_publica` intentos (3 como mucho)
           ya no se insiste: se le contesta en público con el texto de privados cerrados («mándame mensaje y te paso la
           info», D47), con su propio cupo, ritmo y reintentos. Mientras, espera en `error` y los de detrás siguen."""
         cid = c["id"]
@@ -839,6 +880,23 @@ class Ejecutor:
             self._privado_a_publica(c, intentos, nota, ahora)
         else:
             self._estado(cid, "error", ahora, intentos=intentos, ultimo_error=nota)  # vuelve a la cola (paso 2)
+
+    def _privado_reciente(self, user_id: str, ahora: datetime) -> datetime | None:
+        return reglas.privado_reciente(self.conn, user_id, ahora)
+
+    def _apuntar_privado(self, user_id: str, texto: str, ahora: datetime) -> None:
+        """Un privado a quien comentó que salió (o pudo salir): cuenta para ENTRE_PRIVADOS."""
+        self.conn.execute("INSERT INTO mensajes (user_id, de, texto, clase, creado_en) VALUES (?, 'bot', ?, 'dm', ?)",
+                          (user_id, texto, iso(ahora)))
+
+    def _ya_hablado(self, c: sqlite3.Row, ahora: datetime) -> Paso:
+        hay = self._hay_textos("recordatorio") and not c["ofensivo"]
+        with db.junto(self.conn):
+            self._accion("perfil", c, "ya_hablado", ahora)
+            reglas.marcar_contactado(self.conn, c["user_id"], "ya_hablado", ahora, c["reel_id"])
+            self._estado(c["id"], "rec_pendiente" if hay else "completado", ahora, intentos=0)
+        self.ritmo.hecho("perfil", ahora)
+        return Paso(True, comentario_id=c["id"])
 
     def _intentos_dm(self) -> int:
         try:

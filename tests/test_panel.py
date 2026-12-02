@@ -517,12 +517,19 @@ def test_inicio_usa_las_cuentas_del_bot(cliente, conn):
 
 def test_ajustes_intentos_del_privado_antes_de_la_publica(cliente, conn):
     assert 'name="intentos_dm_antes_de_publica" value="3"' in cliente.get("/ajustes").text
-    form = {"intentos_dm_antes_de_publica": "5", "modo_publica": config.leer(conn, "modo_publica")}
+    form = {"intentos_dm_antes_de_publica": "2", "modo_publica": config.leer(conn, "modo_publica")}
     assert cliente.post("/ajustes", data=form).status_code == 200
-    assert config.leer(conn, "intentos_dm_antes_de_publica") == 5
-    r = cliente.post("/ajustes", data={**form, "intentos_dm_antes_de_publica": "6"})
-    assert r.status_code == 400 and "entre 1 y 5" in r.text
-    assert config.leer(conn, "intentos_dm_antes_de_publica") == 5
+    assert config.leer(conn, "intentos_dm_antes_de_publica") == 2
+    r = cliente.post("/ajustes", data={**form, "intentos_dm_antes_de_publica": "5"})  # 1 dic: 3 como mucho
+    assert r.status_code == 400 and "entre 1 y 3" in r.text
+    assert config.leer(conn, "intentos_dm_antes_de_publica") == 2
+
+
+def test_ajustes_un_5_guardado_antes_se_ve_como_3_y_se_puede_guardar(cliente, conn):
+    with conn:  # máximo de antes del 1 dic
+        conn.execute("INSERT OR REPLACE INTO config (clave, valor, actualizado_en) "
+                     "VALUES ('intentos_dm_antes_de_publica', '5', '2026-12-01')")
+    assert 'name="intentos_dm_antes_de_publica" value="3"' in cliente.get("/ajustes").text
 
 
 def test_textos_recomienda_3_versiones(cliente):

@@ -109,6 +109,30 @@ def reel_nuevo(conn: sqlite3.Connection, c: sqlite3.Row, ahora: datetime) -> boo
     return antes is None
 
 
+# 1 dic (de raíz, mensajes seguidos a una misma persona en el CSV del cliente): el bot nunca le manda dos privados a la
+# misma persona con menos de esto entre uno y otro, salvo que ella haya escrito entre medias (o que el dueño lo pida a
+# mano). Cada privado que sale (o pudo salir) queda en `mensajes` (de = 'bot'); estas clases no cuentan:
+ENTRE_PRIVADOS = timedelta(minutes=30)
+PRIVADO_RECHAZADO = "rechazado"  # TikTok no lo dejó pasar (7195): no le llegó
+PRIVADO_SIMULADO = "simulado"  # modo de prueba: no salió
+
+
+def privado_reciente(conn: sqlite3.Connection, user_id: str, ahora: datetime) -> datetime | None:
+    """Hasta cuándo NO se le puede mandar otro privado a esta persona (None = ya se puede)."""
+    fila = conn.execute("SELECT id, creado_en FROM mensajes WHERE user_id = ? AND de = 'bot' "
+                        "AND COALESCE(clase, '') NOT IN (?, ?) ORDER BY creado_en DESC, id DESC LIMIT 1",
+                        (user_id, PRIVADO_RECHAZADO, PRIVADO_SIMULADO)).fetchone()
+    if fila is None:
+        return None
+    hasta = _fecha(fila["creado_en"]) + ENTRE_PRIVADOS
+    if ahora >= hasta:
+        return None
+    # ¿Escribió ella después? Por el orden en que se apuntaron (la hora va en segundos: puede ser la misma).
+    contesto = conn.execute("SELECT 1 FROM mensajes WHERE user_id = ? AND de = 'persona' AND id > ? LIMIT 1",
+                            (user_id, fila["id"])).fetchone()
+    return None if contesto else hasta
+
+
 def evaluar(conn: sqlite3.Connection, cid: str, ahora: datetime) -> str:
     """Aplica las reglas a un comentario `en_cola`. Devuelve el estado final si se descarta,
     ATENDER si hay que procesarlo o ESPERAR si la persona tiene otro comentario a medias."""
@@ -145,6 +169,10 @@ def evaluar(conn: sqlite3.Connection, cid: str, ahora: datetime) -> str:
         (c["user_id"], cid, *EN_CURSO),
     ).fetchone()
     if otro_a_medias:
+        return ESPERAR
+    if not cfg["modo_prueba"] and privado_reciente(conn, c["user_id"], ahora) is not None:
+        # 1 dic (auditoría): el bot le acaba de escribir (otro comentario suyo, la bienvenida…): este espera su turno
+        # (no se cierra: si aquel privado no le llegó, este le lleva el enlace pasados los 30 min).
         return ESPERAR
 
     return ATENDER
