@@ -764,7 +764,10 @@ def crear_app() -> FastAPI:
 
     @app.get("/ajustes", response_class=HTMLResponse)
     def ver_ajustes(request: Request, conn=Depends(conexion)):
-        return pagina(request, "ajustes.html", conn, cfg=config.leer_todo(conn), error=None, guardado=False)
+        cfg = config.leer_todo(conn)
+        # Un descanso absurdo guardado antes de la validación (07:00–01:00) se enseña para que lo corrijan.
+        return pagina(request, "ajustes.html", conn, cfg=cfg, error=None, guardado=False,
+                      aviso_descanso=config.motivo_descanso(*cfg["descanso_diario_inicio"]))
 
     @app.post("/ajustes", response_class=HTMLResponse)
     async def guardar_ajustes(request: Request, conn=Depends(conexion)):
@@ -822,11 +825,9 @@ def crear_app() -> FastAPI:
             for correo in nuevos["emails_leads"]:
                 if not RE_EMAIL.match(correo):
                     raise ValueError(f"«{correo}» no parece un correo válido (correos para los leads).")
-            for t in nuevos["descanso_diario_inicio"]:
-                try:
-                    time.fromisoformat(t)
-                except ValueError:
-                    raise ValueError("la hora del descanso diario no es válida.")
+            # 1 dic (auditoría): además de horas válidas, un descanso nocturno razonable (se vio 07:00–01:00).
+            if motivo := config.motivo_descanso(*nuevos["descanso_diario_inicio"]):
+                raise ValueError(motivo)
             for clave, valor in nuevos.items():
                 config.validar(clave, valor)
         except (ValueError, config.ErrorConfig) as e:

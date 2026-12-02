@@ -2,7 +2,7 @@
 
 Cada llamada a `paso(ahora)` hace COMO MUCHO UNA acción de escritura en TikTok, en este orden:
 1. Recuperar un comentario que se quedó en `dm_enviando` (corte a mitad de envío): nunca reenvía a ciegas.
-2. Pasar a `en_cola` los `error` cuya espera de reintento (10/30 min; 90 min la 3.ª de una respuesta pública) ya pasó.
+2. Pasar a `en_cola` los `error` cuya espera de reintento (10/30 min) ya pasó.
 3. §17: mensajes privados de la tabla `envios` (respuestas en la conversación, seguimiento, bienvenida). Las
    respuestas en la conversación van primero: el instructivo pide contestar «de inmediato».
 4. Respuestas públicas pendientes (`resp_pendiente`, `alt_pendiente`, `rec_pendiente`), si el ritmo deja.
@@ -53,6 +53,8 @@ INTENTOS_DM = (1, 3)
 # 1 dic (decisión del usuario): los mensajes privados de la conversación (bienvenida, seguimiento, a mano…) también
 # se intentan 3 veces en total como mucho (antes 4: el primero y 3 reintentos).
 INTENTOS_ENVIO = 3
+# 1 dic (decisión del usuario): la respuesta pública, 3 intentos en total como mucho (antes 4).
+INTENTOS_PUBLICA = 3
 # 1 dic (de raíz, mensajes seguidos a una misma persona en el CSV del cliente): el bot nunca le manda dos privados a la
 # misma persona con menos de esto entre uno y otro, salvo que ella haya escrito entre medias (o que el dueño lo pida a
 # mano desde el Registro). Cada privado que sale (o que pudo salir) queda en `mensajes` (de = 'bot').
@@ -147,9 +149,10 @@ class Ejecutor:
             return self._recuperar(self._comentario(fila["id"]), cfg, ahora)
 
         # 2. errores cuya espera ya pasó → vuelven a la cola
+        maximo = self._intentos_dm()  # 1 dic (auditoría): una lectura por paso, no una por comentario en «error»
         for f in self.conn.execute("SELECT id FROM comentarios WHERE estado = 'error'").fetchall():
             c = self._comentario(f["id"])
-            if c["intentos"] >= self._intentos_dm():
+            if c["intentos"] >= maximo:
                 # Auditoría 1 dic: fila de antes del cambio (cuando se podía insistir hasta 5): ya agotó sus intentos.
                 self._privado_a_publica(c, c["intentos"], c["ultimo_error"] or "sin detalle", ahora)
                 continue
@@ -463,6 +466,8 @@ class Ejecutor:
                 # otra vez (y quizá otro aviso, sin fin). Nunca se reenvía a ciegas: queda «dudoso», como cuando no se
                 # puede comprobar, y el siguiente espera su turno.
                 with db.junto(self.conn):
+                    if not cfg["modo_prueba"]:  # 1 dic (auditoría, §G): pudo salir → cuenta para ENTRE_PRIVADOS
+                        self._apuntar_privado(c["user_id"], "(corte durante el envío: no se pudo confirmar)", ahora)
                     reglas.marcar_contactado(self.conn, c["user_id"], "dudoso", ahora, c["reel_id"])
                     self._estado(c["id"], "dudoso", ahora,
                                  ultimo_error=f"aviso de TikTok al comprobar el envío ({aviso.clase}); no se pudo confirmar"[:500])
@@ -491,6 +496,10 @@ class Ejecutor:
                 self._estado(c["id"], self._tras_cerrado(c), ahora, intentos=0,
                              ultimo_error="corte antes de enviar el privado: se le invita en público a escribir")
             else:
+                # 1 dic (auditoría, §G): pudo salir, así que cuenta para el tope de 30 min (ENTRE_PRIVADOS), como el
+                # «dudoso» de `_dm`. Sin esto, otro privado del bot (p. ej. de la bandeja) podía salir al momento.
+                if not cfg["modo_prueba"]:
+                    self._apuntar_privado(c["user_id"], "(corte durante el envío: no se pudo confirmar)", ahora)
                 reglas.marcar_contactado(self.conn, c["user_id"], "dudoso", ahora, c["reel_id"])
                 self._estado(c["id"], "dudoso", ahora, ultimo_error="corte durante el envío; no se pudo confirmar")
         return Paso(True, comentario_id=c["id"])
@@ -824,7 +833,7 @@ class Ejecutor:
         Si para al bot (captcha, verificación, sesión, cuenta de empresa): el comentario se queda donde estaba, sin
         contar intento, y sigue cuando una persona lo reanude (si fue ANTES de pulsar enviar, vuelve a la cola).
         1 dic: los demás avisos ya no paran al bot. La acción cortada cuenta como un intento fallido
-        (`_intento_comentario`): se reintenta con las esperas de siempre (10/30 min; las públicas también 90 min); un privado que no sale tras
+        (`_intento_comentario`): se reintenta con las esperas de siempre (10/30 min); un privado que no sale tras
         `intentos_dm_antes_de_publica` intentos pasa a la respuesta pública de privados cerrados, y una respuesta
         pública que sigue fallando acaba en `error_final`. Así no se pierde ni se queda atascado, y no se repite sin fin. Si ya se había pulsado enviar, lo resuelve la
         recuperación (nunca se reenvía a ciegas) o ya quedó «dudoso». La siguiente acción espera su turno normal."""
@@ -862,7 +871,7 @@ class Ejecutor:
 
     def _intento_comentario(self, c: sqlite3.Row, nota: str, ahora: datetime) -> None:
         """Un intento fallido de la acción de un comentario (aviso de TikTok o error), ANTES de pulsar enviar.
-        - Respuesta pública pendiente: se reintenta (10/30/90 min) y, si sigue fallando, `error_final` (no se puede
+        - Respuesta pública pendiente: se reintenta (10/30 min) y, al 3.er fallo, `error_final` (no se puede
           hacer más; el bot sigue con los demás).
         - Mensaje privado: 1 dic (decisión del usuario), tras `intentos_dm_antes_de_publica` intentos (3 como mucho)
           ya no se insiste: se le contesta en público con el texto de privados cerrados («mándame mensaje y te paso la
@@ -871,7 +880,8 @@ class Ejecutor:
         intentos = c["intentos"] + 1
         if c["estado"] in PENDIENTES_PUBLICAS:
             # solo se reintenta la respuesta (el recordatorio también: si no, se perdía)
-            estado = "error_final" if intentos > MAX_REINTENTOS else c["estado"]
+            # 1 dic (decisión del usuario): la respuesta pública también se intenta 3 veces como mucho (antes 4).
+            estado = "error_final" if intentos >= INTENTOS_PUBLICA else c["estado"]
             self._estado(cid, estado, ahora, intentos=intentos, ultimo_error=nota)
             if estado == "error_final":
                 log.warning("Comentario %s: la respuesta pública falló %s veces; se deja (%s)", cid, intentos, nota)

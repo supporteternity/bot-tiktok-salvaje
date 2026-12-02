@@ -29,7 +29,8 @@ def _celda(valor) -> str:
     """Como en registro.csv (#31): sin saltos de línea y sin que Excel lo lea como fórmula."""
     texto = "" if valor is None else str(valor)
     texto = texto.replace("\r", " ").replace("\n", " ")
-    return "'" + texto if texto[:1] in ("=", "+", "-", "@") else texto
+    # 1 dic (auditoría): también el tabulador, como _FORMULA de app.py (Excel/LibreOffice lo saltan y leen la fórmula).
+    return "'" + texto if texto[:1] in ("=", "+", "-", "@", "\t") else texto
 
 
 def _tabla(conn: sqlite3.Connection, nombre: str) -> bool:

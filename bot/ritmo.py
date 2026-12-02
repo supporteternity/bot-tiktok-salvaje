@@ -90,6 +90,19 @@ def iso(dt: datetime) -> str:
     return dt.astimezone(UTC).isoformat(timespec="seconds")
 
 
+def _rango_descanso(rango) -> list[str]:
+    """1 dic (auditoría): el rango en el que empieza el descanso diario. Si el guardado no es razonable (el cliente tenía
+    07:00–01:00: el descanso podía caer a media mañana), se usa el de siempre hasta que lo corrijan en Ajustes (allí
+    sale el aviso)."""
+    try:
+        desde, hasta = rango
+        if config.motivo_descanso(desde, hasta) is None:
+            return [desde, hasta]
+    except (TypeError, ValueError):
+        pass
+    return list(config.DEFAULTS["descanso_diario_inicio"])
+
+
 def _fecha(texto: str) -> datetime:
     dt = datetime.fromisoformat(texto)
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
@@ -153,7 +166,7 @@ class Ritmo:
         cfg = self._cfg()
         dia = ahora.astimezone(ZONA).date() - timedelta(days=dias_antes)
         semilla = random.Random(f"{dia.isoformat()}|{cfg['inicio_desde']}")
-        h_ini, h_fin = (time.fromisoformat(h) for h in cfg["descanso_diario_inicio"])
+        h_ini, h_fin = (time.fromisoformat(h) for h in _rango_descanso(cfg["descanso_diario_inicio"]))
         margen = (datetime.combine(dia, h_fin) - datetime.combine(dia, h_ini)).total_seconds()
         if margen < 0:
             margen += 24 * 3600  # «desde las 23:00 hasta la 01:00»: el rango pasa al día siguiente

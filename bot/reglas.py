@@ -133,15 +133,16 @@ def privado_reciente(conn: sqlite3.Connection, user_id: str, ahora: datetime) ->
     return None if contesto else hasta
 
 
-def evaluar(conn: sqlite3.Connection, cid: str, ahora: datetime) -> str:
+def evaluar(conn: sqlite3.Connection, cid: str, ahora: datetime, cfg: dict | None = None) -> str:
     """Aplica las reglas a un comentario `en_cola`. Devuelve el estado final si se descarta,
-    ATENDER si hay que procesarlo o ESPERAR si la persona tiene otro comentario a medias."""
+    ATENDER si hay que procesarlo o ESPERAR si la persona tiene otro comentario a medias.
+    `cfg`: la configuración ya leída (1 dic, auditoría: `siguiente` la lee una vez por vuelta, no una por comentario)."""
     c = conn.execute(
         "SELECT c.*, p.usuario, p.contactado, p.etapa, p.resultado AS resultado_contacto, p.ultimo_recordatorio_en "
         "FROM comentarios c JOIN contactos p ON p.user_id = c.user_id WHERE c.id = ?",
         (cid,),
     ).fetchone()
-    cfg = config.leer_todo(conn)
+    cfg = cfg if cfg is not None else config.leer_todo(conn)
 
     if es_propio(c["usuario"], cfg["cuenta"], cfg["cuentas_equipo"]):
         _poner_estado(conn, cid, "saltado_propio", ahora)
@@ -221,13 +222,16 @@ def siguiente(conn: sqlite3.Connection, ahora: datetime, sin_mirar_desde: dateti
     if sin_mirar_desde is not None:
         sql += " AND NOT (COALESCE(k.te_sigue, 0) = 0 AND k.sigue_mirado_en IS NOT NULL AND k.sigue_mirado_en > ?)"
         params = (sin_mirar_desde.isoformat(timespec="seconds"),)
-    if config.leer(conn, "orden_cola") == "videos_recientes":  # D42, como en el instructivo
+    # 1 dic (auditoría): la configuración se lee UNA vez para toda la cola. Antes `evaluar` la releía entera por cada
+    # comentario que esperaba (cientos en cola con su persona a medias o con el tope de 30 min) y en cada paso.
+    cfg = config.leer_todo(conn)
+    if cfg["orden_cola"] == "videos_recientes":  # D42, como en el instructivo
         orden = " ORDER BY COALESCE(r.publicado_en, '') DESC, c.reel_id DESC, c.likes DESC, c.comentado_en, c.id"
     else:
         orden = " ORDER BY c.comentado_en, c.id"
     candidatos = [f["id"] for f in conn.execute(sql + orden, params)]
     for cid in candidatos:
-        if evaluar(conn, cid, ahora) == ATENDER:
+        if evaluar(conn, cid, ahora, cfg) == ATENDER:
             return cid
     return None
 

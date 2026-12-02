@@ -18,6 +18,9 @@
 {% if error %}
 <div class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<div><h2>No se ha guardado</h2><p>{{ error[:1] | upper }}{{ error[1:] }}</p></div></div>
 {% endif %}
+{% if aviso_descanso is defined and aviso_descanso %}
+<div class="aviso aviso-ambar" role="alert">{{ c.icono('alerta') }}<div><h2>Revisa el descanso diario</h2><p>{{ aviso_descanso[:1] | upper }}{{ aviso_descanso[1:] }} Corrígelo abajo y pulsa Guardar.</p></div></div>
+{% endif %}
 {% if guardado %}
 <div class="aviso aviso-verde" role="status">{{ c.icono('check') }}<div><h2>Guardado</h2><p>El bot lo usará en su siguiente vuelta.</p>{% if repuestos is defined and repuestos is not none %}<p><strong>Modo de prueba quitado: desde ahora el bot envía de verdad.</strong> {% if repuestos %}{{ repuestos }} {{ 'persona atendida' if repuestos == 1 else 'personas atendidas' }} en modo de prueba {{ 'vuelve' if repuestos == 1 else 'vuelven' }} a la cola para recibir su mensaje de verdad.{% endif %}</p>{% endif %}</div></div>
 {% endif %}

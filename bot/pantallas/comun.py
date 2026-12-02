@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from playwright.sync_api import Locator, Page, Response
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from bot.pantallas import ErrorPantalla
 from bot.selectores import Selector
@@ -46,7 +47,16 @@ class Contexto:
         return self.pagina.locator(s.con(**valores) if valores else s.css)
 
     def ir(self, url: str) -> None:
-        self.pagina.goto(url, wait_until="domcontentloaded", timeout=self.carga_ms)
+        try:
+            self.pagina.goto(url, wait_until="domcontentloaded", timeout=self.carga_ms)
+        except PlaywrightTimeout:
+            # 1 dic (auditoría): «Page.goto: Timeout 20000ms» en el registro del cliente. TikTok a veces tarda en
+            # dar el «domcontentloaded» (scripts pesados) aunque la página ya está en la dirección pedida y pintando.
+            # Si ya se llegó, se sigue: cada pantalla espera después a SU elemento (y falla con captura si no sale).
+            # Si no se llegó, el error de siempre.
+            if _sin_query(self.pagina.url) != _sin_query(url):
+                raise
+            log.warning("La página tardó más de %s ms en cargar; se sigue: %s", self.carga_ms, _sin_query(url))
         self.revisar()
 
     def error(self, detalle: str, clase: type[ErrorPantalla] = ErrorPantalla) -> ErrorPantalla:
@@ -65,6 +75,10 @@ class Contexto:
             return True
         except Exception:  # noqa: BLE001 — TimeoutError de Playwright
             return False
+
+
+def _sin_query(url: str) -> str:
+    return (url or "").split("#")[0].split("?")[0].rstrip("/").casefold()
 
 
 def normalizar(texto: str) -> str:

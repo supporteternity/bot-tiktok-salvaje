@@ -14,7 +14,7 @@ import json
 import os
 import sqlite3
 import tomllib
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 from pathlib import Path
 from typing import Any
 
@@ -143,6 +143,34 @@ def _ip(texto: str):
         return ipaddress.IPv4Address(socket.inet_aton(texto))
     except (OSError, ValueError):
         return None
+
+
+# 1 dic (auditoría panel): en el registro del cliente apareció el descanso «entre las 07:00 y la 01:00». Es el rango
+# en el que EMPIEZA el descanso de 5 h, así que el descanso caía a cualquier hora del día (de 7 de la mañana en
+# adelante) en vez de por la noche. Lo acordado es un descanso nocturno: el inicio tiene que estar entre las 20:00 y
+# las 05:00 (hora de Utah) y el rango no puede pasar de 4 h.
+DESCANSO_INICIO_NOCHE = (time(20, 0), time(5, 0))
+DESCANSO_RANGO_MAX_H = 4
+
+
+def motivo_descanso(desde: str, hasta: str) -> str | None:
+    """None si el rango de inicio del descanso diario es razonable; si no, el motivo para el cliente."""
+    try:
+        h_ini, h_fin = time.fromisoformat(desde), time.fromisoformat(hasta)
+    except (TypeError, ValueError):
+        return "la hora del descanso diario no es válida."
+    noche_desde, noche_hasta = DESCANSO_INICIO_NOCHE
+    for h in (h_ini, h_fin):
+        if noche_hasta < h < noche_desde:
+            return (f"el descanso diario es de noche: tiene que empezar entre las {noche_desde:%H:%M} y las "
+                    f"{noche_hasta:%H:%M} (pusiste {desde}–{hasta}).")
+    minutos = (h_fin.hour * 60 + h_fin.minute) - (h_ini.hour * 60 + h_ini.minute)
+    if minutos < 0:
+        minutos += 24 * 60  # cruza la medianoche («de 23:00 a 01:00»)
+    if minutos > DESCANSO_RANGO_MAX_H * 60:
+        return (f"entre «Desde» y «Hasta» del descanso diario puede haber como mucho {DESCANSO_RANGO_MAX_H} h "
+                f"(pusiste {desde}–{hasta}).")
+    return None
 
 
 def motivo_webhook(url: str, resolver: bool = False) -> str | None:

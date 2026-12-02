@@ -350,3 +350,7 @@ def test_un_envio_que_ya_fallo_3_veces_no_se_intenta_otra_vez(entorno):  # noqa:
     hasta_parar(ej, AHORA)
     assert p.envios == []
     assert conn.execute("SELECT estado FROM envios").fetchone()[0] == "error_final"
+
+
+def test_la_respuesta_publica_tambien_3_intentos_como_mucho():
+    assert ejecutor.INTENTOS_PUBLICA == 3

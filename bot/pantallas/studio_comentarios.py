@@ -28,6 +28,7 @@ log = logging.getLogger("bot.pantallas.studio")
 MAX_CARGAS = 30
 MAX_REPASO = 150  # repaso completo: ~1.500 comentarios como mucho
 PREFIJO = 40  # caracteres del comentario para reconocerlo en la página
+MAX_TRAS_VISTO = 6  # vueltas que se deja a la página para pintar un comentario que ya llegó por la API
 
 
 def leer_nuevos(ctx: Contexto, conocido: Callable[[str], bool], max_cargas: int = MAX_CARGAS) -> list[ComentarioLeido]:
@@ -53,14 +54,31 @@ def leer_nuevos(ctx: Contexto, conocido: Callable[[str], bool], max_cargas: int 
                 llegado |= any(conocido(c.id) for c in lote)
             if llegado or (hubo_datos and not hay_mas) or (not hubo_datos and vuelta >= 4):
                 break
-            ultimo = ctx.loc(sel("studio_comentario"))
-            if ultimo.count():
-                acercar(ultimo.last)
-            ctx.pagina.mouse.wheel(0, 1200)
+            _bajar(ctx)  # 1 dic (auditoría): con el puntero sobre la lista (ver _bajar)
             ctx.revisar()
     if not hubo_datos:
         raise ctx.error("TikTok Studio no envió la lista de comentarios (¿cambió la página o su API?)")
     return list(leidos.values())
+
+
+def _bajar(ctx: Contexto) -> None:
+    """Baja por la lista de Studio para que cargue más.
+    1 dic (auditoría): la rueda del ratón actúa sobre lo que hay BAJO el puntero. Al responder no se acercaba nada
+    antes de girarla: con el puntero fuera de la lista (p. ej. en (0, 0) tras abrir Chrome, o encima del menú) la
+    lista, que tiene su propio scroll, no se movía, no pedía más comentarios y tras 150 vueltas salía «No se encontró
+    en Studio el comentario X». Ahora se acerca el último comentario (eso ya carga más) y se pone el puntero encima
+    de la lista antes de girar la rueda."""
+    ultimo = ctx.loc(sel("studio_comentario"))
+    try:
+        if ultimo.count():
+            acercar(ultimo.last)
+        caja = ctx.loc(sel("studio_lista_comentarios")).first.bounding_box(timeout=2_000)
+        if caja and caja["width"] > 0 and caja["height"] > 0:
+            # Centro de la lista, sin pasar de 300 px desde su borde (la lista puede ser más alta que la ventana).
+            ctx.pagina.mouse.move(caja["x"] + caja["width"] / 2, caja["y"] + min(caja["height"] / 2, 300))
+    except Exception as e:  # noqa: BLE001 — la lista se redibuja: se gira la rueda igualmente
+        log.debug("No se pudo poner el puntero sobre la lista de Studio: %s", e)
+    ctx.pagina.mouse.wheel(0, 1200)
 
 
 def _item(ctx: Contexto, usuario: str, texto: str):
@@ -102,18 +120,46 @@ def _responder(ctx: Contexto, comentario_id: str, usuario: str, texto_comentario
         # se baja por la lista, que va de más nuevo a más viejo.
         item = _item(ctx, usuario, texto_comentario)
         hay_mas = True
+        tras_visto = 0
+        usuario_api = usuario
         for _ in range(MAX_REPASO):  # las respuestas pendientes pueden estar muy abajo en cuentas con mucho volumen
             ctx.pagina.wait_for_timeout(ctx.rng.uniform(900, 1600))
             for datos in escucha.nuevos_json():
                 lote, hay_mas_lote = leer_api_comentarios(datos)
                 if lote or es_lista_comentarios(datos):
                     hay_mas = hay_mas_lote
-                    visto |= any(c.id == comentario_id for c in lote)
+                    for c in lote:
+                        if c.id == comentario_id and not visto:
+                            visto = True
+                            # 1 dic (auditoría): «No se encontró en Studio el comentario X». Se buscaba con el
+                            # @usuario y el texto guardados al detectarlo; si la persona cambió de @ o el texto
+                            # guardado no es el que pinta Studio, el comentario llegaba por la API pero nunca
+                            # aparecía en la página y se bajaba 150 veces (~4 min) para nada. Al verlo en la API
+                            # se busca con lo que trae TikTok ahora.
+                            if c.usuario.casefold() != usuario.strip().lstrip("@").casefold() or \
+                                    normalizar(c.texto)[:PREFIJO] != normalizar(texto_comentario)[:PREFIJO]:
+                                log.info("Comentario %s: Studio lo trae como @%s «%s»", comentario_id, c.usuario,
+                                         normalizar(c.texto)[:PREFIJO])
+                                item = _item(ctx, c.usuario, c.texto).or_(item)
+                            usuario_api = c.usuario
             if item.count():
                 break
             if not hay_mas and not visto:
                 return "no_disponible"
-            ctx.pagina.mouse.wheel(0, 1200)
+            if visto:
+                tras_visto += 1
+                if tras_visto > MAX_TRAS_VISTO:
+                    # 1 dic (auditoría): la API ya lo trajo pero la página no lo pinta con su texto (emojis,
+                    # menciones o texto recortado). Último intento: el único comentario de esa persona en la lista.
+                    # Si hay varios o ninguno, error (no se responde a ciegas).
+                    suyo = _item(ctx, usuario_api, "")
+                    if suyo.count() == 1:
+                        log.info("Comentario %s: se reconoce solo por @%s", comentario_id, usuario_api)
+                        item = suyo
+                        break
+                    raise ctx.error(f"No se encontró en Studio el comentario {comentario_id} "
+                                    f"(TikTok lo envía, pero la página no lo muestra)")
+            _bajar(ctx)
             ctx.revisar()
         else:
             raise ctx.error(f"No se encontró en Studio el comentario {comentario_id}")
