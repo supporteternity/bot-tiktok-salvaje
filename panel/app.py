@@ -28,9 +28,9 @@ from fastapi.templating import Jinja2Templates
 import re
 
 from bot import alertas, config, db, reglas, ritmo, textos, cuenta, navegador, instalador, usuarios
-from panel import admin, auditoria, telemetria
+from panel import actividad_csv, admin, auditoria, telemetria
 from bot.freno import MODOS_PARADO, Freno
-from bot.ritmo import NIVELES, ZONA, _fecha, iso
+from bot.ritmo import ZONA, _fecha, iso
 
 log = logging.getLogger("panel")
 
@@ -74,7 +74,10 @@ SQL_ATENDER = _sql_atender()
 SQL_ATENDER_UNO = (f"{SQL_ATENDER} AND c.id = (SELECT c2.id FROM comentarios c2 WHERE c2.user_id = c.user_id "
                    f"AND {_sql_atender('c2')} ORDER BY c2.comentado_en DESC, c2.id DESC LIMIT 1)")
 NOMBRES_MODO = {
-    "activo": "Activo", "pausado": "En pausa", "descansando": "Descansando", "frenado": "Frenado por TikTok",
+    "activo": "Activo", "pausado": "En pausa", "descansando": "Descansando",
+    # 1 dic (decisión del usuario): el bot ya no se frena (ni por avisos de TikTok ni por errores). Una base vieja con
+    # «frenado» se enseña como activo; el bot lo pasa a activo al arrancar.
+    "frenado": "Activo",
     "sin_internet": "Sin internet",
     "parado_revision": "Necesita a una persona", "sesion_cerrada": "Sesión cerrada: hay que iniciar sesión",
     "sin_cuenta": "Falta conectar la cuenta de TikTok", "falta_configurar": "Le falta algo para trabajar",
@@ -91,7 +94,7 @@ TIPOS_TEXTO = {
 
 
 # Rol «equipo» (PLAN-PANEL-ADMIN A1): lo que puede abrir o pulsar. Todo lo demás es para Dueño y Soporte.
-RUTAS_EQUIPO = re.compile(r"^/$|^/(pausar|reanudar|salir|leads|leads\.csv|registro|registro\.csv|reels|textos)$"
+RUTAS_EQUIPO = re.compile(r"^/$|^/(pausar|reanudar|salir|leads|leads\.csv|registro|registro\.csv|actividad\.csv|reels|textos)$"
                           r"|^/(leads|registro|reels|textos|capturas)/")
 # Solo Dueño y Soporte (también se comprueba en cada ruta).
 RUTAS_ADMIN = re.compile(r"^/(usuarios|admin)(/|$)")
@@ -474,14 +477,16 @@ def crear_app() -> FastAPI:
     def resumen(conn: sqlite3.Connection, momento: datetime) -> dict:
         cfg = config.leer_todo(conn)
         estado = dict(conn.execute("SELECT * FROM estado_bot WHERE id = 1").fetchone())
-        if cfg["apagado"]:  # apagado manda en lo que se ve; el freno o la parada de debajo siguen al encender
+        if cfg["apagado"]:  # apagado manda en lo que se ve; la pausa o la parada de debajo siguen al encender
             estado["modo"] = "apagado"
         # Quien aún no ha recibido su mensaje: en cola, enviándose ahora o esperando un reintento.
         cola = conn.execute(f"SELECT COUNT(*) FROM comentarios WHERE estado IN {SIN_MENSAJE}").fetchone()[0]
         historico = conn.execute("SELECT COUNT(*) FROM comentarios WHERE estado = 'historico'").fetchone()[0]
         mas_viejo = conn.execute(f"SELECT MIN(comentado_en) FROM comentarios WHERE estado IN {SIN_MENSAJE}").fetchone()[0]
-        por_dia = min(NIVELES[cfg["nivel_ritmo"]][1] / (1.6 if cfg["modo_publica"] == "todos" else 1), cfg["tope_dm_dia"])
-        horas = cola / (por_dia / 24) if cola else 0
+        # 1 dic (decisión del usuario): «Todas atendidas en ~X», «20 comentarios en ~X» y el máximo real al día salen de
+        # las mismas cuentas que aplica el bot (bot/ritmo.py: `capacidad`, comprobadas con tests/test_parametros_inicio.py).
+        # Antes: cola / (tope del nivel / 1,6) repartido en 24 h; con 20 personas decía ~5 h y el bot tarda ~1 h 40 min.
+        velocidad = ritmo.resumen_velocidad(cfg)
         medianoche = datetime.combine(momento.astimezone(ZONA).date(), time(0), tzinfo=ZONA).astimezone(UTC).isoformat()
 
         def contar(sql: str) -> int:
@@ -490,7 +495,8 @@ def crear_app() -> FastAPI:
         return {
             "estado": estado, "nombre_modo": NOMBRES_MODO.get(estado["modo"], estado["modo"]),
             "pausado": cfg["orden_pausa"], "cola": cola, "historico": historico, "mas_viejo": _hace(mas_viejo, momento),
-            "estimado": "—" if not cola else (f"{horas:.1f} h" if horas < 48 else f"{horas / 24:.1f} días").replace(".", ","),
+            "estimado": ritmo.texto_duracion(ritmo.estimar_horas(cfg, cola) * 3600) if cola else "—",
+            "veinte": velocidad["veinte"], "privados_dia_real": velocidad["privados_dia_real"],
             "enviados": contar("SELECT COUNT(*) FROM acciones WHERE tipo='dm' AND resultado IN ('ok','simulado') AND hecho_en >= ?"),
             "cerrados": contar("SELECT COUNT(*) FROM acciones WHERE tipo='dm' AND resultado='cerrado' AND hecho_en >= ?"),
             "publicas": contar("SELECT COUNT(*) FROM acciones WHERE tipo IN ('respuesta','respuesta_alt') AND resultado IN ('ok','simulado') AND hecho_en >= ?"),
@@ -503,7 +509,6 @@ def crear_app() -> FastAPI:
             "tope_recomendado": ritmo.TOPE_DM_RECOMENDADO, "tope_seguidores": cfg["tope_dm_seguidores_dia"],
             "topes_seguidores": ritmo.TOPES_SEGUIDORES_DIA, "seguidores_recomendado": ritmo.TOPE_SEGUIDORES_RECOMENDADO,
             "latido": _hace(estado["ultimo_latido"], momento),
-            "privados_pausa": reglas.pausa_privados(conn, momento),
             # «+c.user_id»: que SQLite busque por fecha (índice) y no recorra todos los comentarios (medido: 0,4 → 0,09 s).
             "atender": conn.execute(f"SELECT COUNT(DISTINCT +c.user_id) FROM comentarios c JOIN contactos p "
                                     f"ON p.user_id = +c.user_id WHERE {SQL_ATENDER} AND c.comentado_en >= ?",
@@ -568,7 +573,6 @@ def crear_app() -> FastAPI:
     def inicio(request: Request, conn=Depends(conexion)):
         pasos = primeros_pasos(conn)
         return pagina(request, "inicio.html", conn, falta_correo=not alertas.correo_configurado(), pasos=pasos,
-                      error_freno=request.query_params.get("freno") == "clave",
                       aviso_velocidad=request.query_params.get("velocidad", ""),
                       pasos_pendientes=[p for p in pasos if not p["hecho"] and not p["opcional"]], **resumen(conn, ahora()))
 
@@ -589,7 +593,7 @@ def crear_app() -> FastAPI:
         config.guardar(conn, "apagado", True)
         with conn:
             conn.execute(f"UPDATE estado_bot SET modo = 'apagado', mensaje = 'Apagado desde el panel' WHERE id = 1 "
-                         f"AND modo NOT IN {MODOS_PARADO}")  # un freno o una parada siguen ahí al encender
+                         f"AND modo NOT IN {MODOS_PARADO}")  # una pausa o una parada siguen ahí al encender
             conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('apagado', 'apagado desde el panel', ?)",
                          (iso(ahora()),))
         _reiniciar_bot()
@@ -616,13 +620,8 @@ def crear_app() -> FastAPI:
             Freno(conn).reanudar_manual(ahora())
         return RedirectResponse("/", status_code=303)
 
-    @app.post("/quitar-freno")
-    def quitar_freno(clave_soporte: str = Form(""), conn=Depends(conexion)):
-        """Solo soporte: el freno fue una falsa alarma (TikTok no avisó de nada). Pide la clave de soporte."""
-        if not config.clave_soporte_correcta(clave_soporte):
-            return RedirectResponse("/?freno=clave", status_code=303)
-        Freno(conn).quitar_falsa_alarma(ahora())
-        return RedirectResponse("/", status_code=303)
+    # 1 dic (decisión del usuario): el bot ya no se frena (ni avisos de TikTok, ni errores, ni cuenta de empresa), así que
+    # desaparece «Quitar el freno (solo soporte)» (`/quitar-freno`). Solo «Reanudar» tras captcha, verificación o sesión.
 
     # ------------------------------------------------------------ cuenta de TikTok
 
@@ -788,6 +787,9 @@ def crear_app() -> FastAPI:
             "recordatorio_cada_dias": form.get("recordatorio_cada_dias", str(cfg["recordatorio_cada_dias"])).strip(),
             "leer_bandeja": form.get("leer_bandeja") == "1",
             "max_respuestas_auto": form.get("max_respuestas_auto", str(cfg["max_respuestas_auto"])).strip(),
+            # 1 dic (decisión del usuario): intentos del privado antes de la respuesta pública «escríbeme» (1–5).
+            "intentos_dm_antes_de_publica": form.get("intentos_dm_antes_de_publica",
+                                                     str(cfg["intentos_dm_antes_de_publica"])).strip(),
             "palabras_humano": _lineas(form.get("palabras_humano", "\n".join(cfg["palabras_humano"]))),
             "palabras_interes": _lineas(form.get("palabras_interes", "\n".join(cfg["palabras_interes"]))),
             "emails_leads": _lineas(form.get("emails_leads", "\n".join(cfg["emails_leads"]))),
@@ -814,6 +816,8 @@ def crear_app() -> FastAPI:
                                                " (0 = sin límite)"),
                       "recordatorio_cada_dias": numero("recordatorio_cada_dias", "«Recordatorio en público como mucho cada…»"),
                       "max_respuestas_auto": numero("max_respuestas_auto", "«Respuestas automáticas por persona»"),
+                      "intentos_dm_antes_de_publica": numero("intentos_dm_antes_de_publica",
+                                                             "«Si el mensaje privado no sale, intentarlo…»"),
                       "seguimiento_espera_h": numero("seguimiento_espera_h", "«Escribir el seguimiento tras…»")}
             for correo in nuevos["emails_leads"]:
                 if not RE_EMAIL.match(correo):
@@ -967,13 +971,12 @@ def crear_app() -> FastAPI:
         espera = ("El bot está en pausa: saldrá cuando pulses «Reanudar»." if cfg["orden_pausa"] or modo == "pausado" else
                   "El bot está apagado: saldrá cuando lo enciendas." if cfg["apagado"] else
                   "El bot está sin internet: saldrá cuando vuelva la conexión." if modo == "sin_internet" else
-                  "El bot está frenado o necesita a una persona: saldrá cuando vuelva a trabajar."
-                  if modo in ("frenado", "parado_revision", "sesion_cerrada") else "")
+                  "El bot necesita a una persona: saldrá cuando vuelva a trabajar."
+                  if modo in ("parado_revision", "sesion_cerrada") else "")
         filas = filas_registro(conn, estado or None)
         enviando = any((f[k] or "").startswith(("pendiente|", "enviando|")) for f in filas for k in ("a_mano", "publica_a_mano"))
         return pagina(request, "registro.html", conn, filas=filas, estados=estados, enviando_a_mano=enviando,
                       filtro=estado or "", con_boton=sin_privado, con_boton_publica=sin_publica_a_mano,
-                      en_pausa=reglas.privados_en_pausa(conn, ahora()),
                       pedido=request.query_params.get("pedido", ""), publica=request.query_params.get("publica", ""),
                       espera_bot=espera)
 
@@ -1032,6 +1035,15 @@ def crear_app() -> FastAPI:
             w.writerow([_celda(f[k]) for k in ("id", "reel_id", "usuario", "texto", "estado", "ofensivo", "intentos", "ultimo_error", "comentado_en", "actualizado_en")])
         return Response("﻿" + salida.getvalue(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="registro-bot.csv"'})
+
+    @app.get("/actividad.csv")
+    def descargar_actividad(dias: int = 7, conn=Depends(conexion)):
+        """1 dic (petición del usuario): toda la actividad del bot en un .csv para que soporte vea el cuello de botella."""
+        dias = max(1, min(int(dias), 60))
+        momento = ahora()
+        nombre = f"actividad-bot-{momento.astimezone(ZONA):%Y%m%d-%H%M}.csv"
+        return Response(actividad_csv.generar(conn, momento, dias), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 
     @app.get("/capturas/{nombre}")
     def captura(nombre: str):

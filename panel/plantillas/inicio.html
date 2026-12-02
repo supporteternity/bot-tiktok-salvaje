@@ -57,10 +57,6 @@
 <p class="aviso aviso-rojo">{{ c.icono('alerta') }}<span><strong>{{ atender }} {{ 'persona necesita' if atender == 1 else 'personas necesitan' }} atención</strong> (últimos 7 días): el bot no les pudo escribir por privado o no pudo terminar con ellas.
   <a href="/registro?estado=atender">Verlas y actuar</a></span></p>
 {% endif %}
-{% if privados_pausa %}
-<p class="aviso aviso-ambar">{{ c.icono('alerta') }}<span><strong>Mensajes privados en pausa hasta {{ privados_pausa.hasta.isoformat() | local }} (Utah)</strong> (aviso {{ privados_pausa.nivel }}: pausa de {{ (privados_pausa.duracion.total_seconds() // 3600) | int }} h).
-  TikTok no dejó pasar los últimos privados y, para cuidar la cuenta, el bot no intenta más hasta esa hora (las pausas van de 1 h a 4 h y después 24 h si se repite). Mientras tanto contesta en público a cada comentario invitando a escribir, y a quien escribe le manda el enlace. Después vuelve a probar solo. No tienes que hacer nada.</span></p>
-{% endif %}
 
 <div class="tablero">
   <section id="vivo-estado" data-vivo data-vivo-clave="{{ modo_ef }}" class="estado tono-{{ est.clase }} estado-{{ modo_ef }}" aria-labelledby="t-estado">
@@ -72,7 +68,7 @@
       </div>
     </div>
     <p class="estado-resumen">{% if pasos_pendientes and modo_ef in ('activo', 'descansando') %}Encendido, pero sin poder enviar: completa los pasos de arriba.{% else %}{{ est.resumen }}{% endif %}
-      {%- if estado.frenado_hasta and modo_ef in ('frenado', 'descansando') %} Vuelve a las {{ estado.frenado_hasta | local }} (Utah).{% endif %}</p>
+      {%- if estado.frenado_hasta and modo_ef == 'descansando' %} Vuelve a las {{ estado.frenado_hasta | local }} (Utah).{% endif %}</p>
     {% if estado.mensaje and est.clase in ('rojo', 'ambar') and modo_ef != 'sin_senal' %}
     <p class="estado-motivo">Motivo: {{ estado.mensaje }}</p>
     {% endif %}
@@ -88,7 +84,7 @@
       <a class="estado-cola-numero estado-cola-enlace" href="/registro?estado=pendientes"><strong data-cifra="cola">{{ cola }}</strong><span id="t-cola">{{ 'persona esperando su mensaje' if cola == 1 else 'personas esperando su mensaje' }}</span></a>
       <ul class="estado-cola-datos" role="list">
         <li>{{ c.icono('reloj') }}<span>La más antigua, hace <strong>{{ mas_viejo }}</strong></span></li>
-        <li>{{ c.icono('check') }}<span>Todas atendidas en <strong>~{{ estimado }}</strong></span></li>
+        <li>{{ c.icono('check') }}<span>Todas atendidas en <strong>{{ estimado }}</strong></span></li>
       </ul>
       <a class="boton boton-claro boton-ver-cola" href="/registro?estado=pendientes">{{ c.icono('ojo') }}<span>Ver quiénes son</span></a>
       {% else %}
@@ -110,18 +106,6 @@
         <form method="post" action="/apagar" data-confirmar="confirmar-apagar"><button class="boton-texto-claro" data-ocupado="Apagando…">{{ c.icono('apagar') }}<span>Apagar el bot</span></button></form>
       {% endif %}
       </div>
-      {% if estado.modo == 'frenado' %}
-      <details class="quitar-freno"{% if error_freno %} open{% endif %}>
-        <summary>{{ c.icono('candado') }}<span>Quitar el freno (solo soporte)</span></summary>
-        <form method="post" action="/quitar-freno" class="campo">
-          <p class="ayuda">Solo si soporte revisó la captura del registro y TikTok no avisó de nada (falsa alarma).</p>
-          {% if error_freno %}<p class="texto-error" role="alert">{{ c.icono('alerta') }}<span>La clave de soporte no es correcta.</span></p>{% endif %}
-          <label for="clave-freno">Clave de soporte</label>
-          <input type="password" id="clave-freno" name="clave_soporte" autocomplete="off" required>
-          <button class="boton-claro" data-ocupado="Quitando…">{{ c.icono('play') }}<span>Quitar el freno</span></button>
-        </form>
-      </details>
-      {% endif %}
       <p class="latido" title="El bot da señal de vida al menos una vez por minuto">{{ c.icono('reloj') }}<span>{% if latido == '—' %}Sin señal del bot todavía{% elif latido == '0 min' %}Última señal: hace menos de 1 min{% else %}Última señal: hace {{ latido }}{% endif %} · <span data-actualizado>actualizado ahora</span></span></p>
     </div>
   </section>
@@ -169,8 +153,8 @@
     </div>
     <ul class="ritmo-resumen" role="list" aria-label="Lo que usa ahora el bot">
       <li><span>Escribe</span><strong>cada {{ actual.cada }}</strong></li>
-      <li><span>20 comentarios</span><strong>en {{ actual.veinte }}</strong></li>
-      <li><span>Máximo al día</span><strong>{{ tope_dm_dia }}{% if tope_seguidores %} + {{ tope_seguidores }}{% endif %}</strong></li>
+      <li><span>20 comentarios</span><strong>en {{ veinte }}</strong></li>
+      <li><span>Máximo al día</span><strong>{{ tope_dm_dia }}{% if tope_seguidores %} + {{ tope_seguidores }}{% endif %}</strong>{% if privados_dia_real %}<span>a esta velocidad, unos {{ privados_dia_real }}</span>{% endif %}</li>
     </ul>
   </div>
   {% if aviso_velocidad == 'ok' %}<p class="texto-ok" role="status">{{ c.icono('check') }}<span>Guardado. El bot lo usa desde el próximo mensaje.</span></p>{% endif %}
@@ -179,7 +163,7 @@
     <div class="ritmo-columnas">
       <fieldset class="ritmo-grupo">
         <legend><span class="ritmo-num">1</span>Cada cuánto escribe</legend>
-        <p class="ayuda">Tiempo entre un mensaje y el siguiente.</p>
+        <p class="ayuda">Tiempo entre un mensaje y el siguiente. Además descansa unos minutos cada 12–20 mensajes y 4 horas cada noche.</p>
         {% for n, v in velocidades.items() %}
         <label class="velocidad{% if n >= riesgo_desde %} velocidad-riesgo{% elif n == recomendada %} velocidad-recomendada{% endif %}">
           <input type="radio" name="nivel" value="{{ n }}" {% if n == nivel %}checked{% endif %}>
@@ -219,7 +203,7 @@
       </div>
     </div>
     <div class="ritmo-pie">
-      <p class="tenue pequena">{{ c.icono('info') }}<span>Recomendado: <strong>cada {{ velocidades[recomendada].cada }}</strong>, <strong>{{ tope_recomendado }} al día</strong> y <strong>+{{ seguidores_recomendado }}</strong> para seguidores, con 3 o más versiones del mensaje en Textos. Si TikTok avisa, el bot va más despacio solo.</span></p>
+      <p class="tenue pequena">{{ c.icono('info') }}<span>Recomendado: <strong>cada {{ velocidades[recomendada].cada }}</strong>, <strong>{{ tope_recomendado }} al día</strong> y <strong>+{{ seguidores_recomendado }}</strong> para seguidores, con 3 o más versiones del mensaje en Textos.</span></p>
       <button data-ocupado="Guardando…">{{ c.icono('check') }}<span>Guardar</span></button>
     </div>
   </form>

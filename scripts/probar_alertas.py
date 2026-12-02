@@ -19,7 +19,16 @@ from bot.freno import Freno  # noqa: E402
 from bot.ritmo import iso  # noqa: E402
 
 
-NOMBRES = ("Bot frenado", "Necesita a una persona", "Cola grande", "Bot sin actividad", "Resumen diario")
+# 1 dic: un aviso de TikTok ya no frena el bot; su correo es solo informativo («el bot sigue trabajando»).
+NOMBRES = ("Aviso de TikTok (informativo)", "Necesita a una persona (captcha)", "Cola grande", "Bot sin actividad",
+           "Resumen diario")
+
+
+def _alerta_de_aviso(conn, clase: str, ahora: datetime):
+    alerta = Freno(conn).aviso(clase, "[PRUEBA]", None, ahora).alerta
+    if alerta is None:
+        raise SystemExit(f"El freno no devolvió ningún correo para «{clase}» (¿cambió bot/freno.py?)")
+    return alerta
 
 
 def forzar_cinco(conn, ahora: datetime) -> list[bool]:
@@ -27,8 +36,8 @@ def forzar_cinco(conn, ahora: datetime) -> list[bool]:
     config.guardar(conn, "cola_alerta", 0)
     r: list[bool] = []
 
-    r.append(alertas.enviar_alerta(conn, Freno(conn).aviso("demasiado_rapido", "[PRUEBA]", None, ahora).alerta, ahora))
-    r.append(alertas.enviar_alerta(conn, Freno(conn).aviso("captcha", "[PRUEBA]", None, ahora).alerta, ahora))
+    r.append(alertas.enviar_alerta(conn, _alerta_de_aviso(conn, "demasiado_rapido", ahora), ahora))
+    r.append(alertas.enviar_alerta(conn, _alerta_de_aviso(conn, "captcha", ahora), ahora))
     with conn:
         conn.execute("INSERT INTO reels (id, url) VALUES ('prueba', 'https://www.tiktok.com')")
         conn.execute("INSERT INTO contactos (user_id, usuario) VALUES ('u:prueba', 'prueba')")

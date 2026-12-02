@@ -138,17 +138,18 @@ def test_comentarios_que_llegan_mientras_trabaja_tambien_se_atienden(mundo):
     assert set(privados(falso)) == {"7001", "7002"}
 
 
-def test_si_tiktok_no_deja_pasar_los_privados_se_invita_en_publico_y_se_pausa(mundo):
+def test_si_tiktok_no_deja_pasar_los_privados_se_invita_en_publico_sin_pausa(mundo):
     conn, falso, bucle, correos = mundo
     for i, u in enumerate(("ana", "beto", "carla", "eva")):
         falso.personas[u].mensajes = "bloqueado"
         comentar(falso, "r1", f"c{i}", u, "Info", AHORA - timedelta(minutes=5 - i))
     correr(bucle, AHORA, todos_terminados(conn))
     assert privados(falso) == {}
-    # D50/D51: un rechazo 7195 («para proteger nuestra comunidad») pausa los privados YA: los demás no se intentan.
-    assert len(falso.enviados) == 1
+    # 1 dic: un rechazo 7195 («para proteger nuestra comunidad») ya no pausa los privados: se intentan todos.
+    assert len(falso.enviados) == 4
     assert all(e == "completado_cerrado" for e in estados(conn).values())  # todos reciben la invitación pública
-    assert any("pausa de 1 h (aviso 1)" in c.asunto for c in correos)
+    assert not [c for c in correos if "pausa" in c.asunto]
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'privado_rechazado'").fetchone()[0] == 4
 
 
 def textos_activos(conn, tipo):
@@ -192,18 +193,35 @@ def test_corte_antes_de_que_tiktok_lo_guardara_queda_para_revisar_sin_repetir(mu
     assert falso.enviados == [] and estados(conn)["c1"] == "alt_pendiente"
 
 
-def test_aviso_de_ir_demasiado_rapido_frena_y_despues_sigue_solo(mundo):
+def _modos(bucle, conn):
+    """Envuelve `vuelta` para apuntar el modo del bot tras cada vuelta."""
+    vistos, original = [], bucle.vuelta
+
+    def vuelta(t):
+        espera = original(t)
+        vistos.append(conn.execute("SELECT modo FROM estado_bot").fetchone()[0])
+        return espera
+
+    bucle.vuelta = vuelta
+    return vistos
+
+
+def test_aviso_de_ir_demasiado_rapido_no_frena_y_sigue_con_los_demas(mundo):
+    """1 dic (decisión del usuario): el aviso bajo el privado de ana queda en el registro y llega un correo informativo,
+    pero el bot no se frena: a beto le escribe en su turno y a ana no se le repite el privado."""
     conn, falso, bucle, correos = mundo
     falso.personas["ana"].mensajes = "no_entrega"
     falso.personas["ana"].aviso_texto = "You are sending messages too fast. Take a rest."
     comentar(falso, "r1", "c1", "ana", "Info", AHORA - timedelta(minutes=3))
     comentar(falso, "r1", "c2", "beto", "Info", AHORA - timedelta(minutes=2))
-    t = correr(bucle, AHORA, lambda: conn.execute("SELECT modo FROM estado_bot").fetchone()[0] == "frenado")
-    assert "beto" not in [x["u"] for x in falso.enviados if x["u"] == "7002"]
-    falso.personas["ana"].mensajes = "abiertos"  # pasado el freno, TikTok ya deja escribir
-    correr(bucle, t, lambda: estados(conn).get("c2") in TERMINADOS, max_minutos=60 * 50)
+    modos = _modos(bucle, conn)
+    correr(bucle, AHORA, lambda: estados(conn).get("c2") in TERMINADOS and estados(conn).get("c1") in TERMINADOS)
+    assert "frenado" not in modos and "parado_revision" not in modos
     assert len(privados(falso).get("7002", [])) == 1
-    assert any("Frenado" in c.asunto for c in correos)
+    assert [x["u"] for x in falso.enviados].count("7001") == 1  # a ana no se le repite
+    avisos = [c for c in correos if c.tipo == "aviso"]
+    assert len(avisos) == 1 and "sigue trabajando" in avisos[0].asunto
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'aviso_tiktok'").fetchone()[0] >= 1
 
 
 def test_cuenta_que_no_existe_y_comentario_de_la_propia_cuenta_se_saltan(mundo):
@@ -225,26 +243,23 @@ def test_comentario_durante_el_descanso_nocturno_se_atiende_al_acabar(mundo):
     assert t >= fin and len(privados(falso)["7001"]) == 1
 
 
-def test_aviso_que_el_bot_no_conoce_lo_para_hasta_que_una_persona_reanuda(mundo):
-    """D67 (decisión del usuario): al primer aviso desconocido bajo un privado, el bot se para, avisa con captura y no
-    escribe a nadie más; al pulsar «Reanudar» sigue con los demás sin repetir el mensaje del aviso."""
+def test_aviso_que_el_bot_no_conoce_no_lo_para_y_no_repite_el_mensaje(mundo):
+    """D67 lo paraba hasta que una persona lo mirara. 1 dic (decisión del usuario): sigue trabajando; el aviso queda en
+    el registro con captura y llega un correo informativo. A ana no se le repite el privado (no le llegó: se la
+    invita en público, D47) y beto recibe el suyo."""
     conn, falso, bucle, correos = mundo
     falso.personas["ana"].mensajes = "no_entrega"
     falso.personas["ana"].aviso_texto = "Algo nuevo que TikTok nunca había dicho"
     comentar(falso, "r1", "c1", "ana", "Info", AHORA - timedelta(minutes=3))
     comentar(falso, "r1", "c2", "beto", "Info", AHORA - timedelta(minutes=2))
-    modo = lambda: conn.execute("SELECT modo FROM estado_bot").fetchone()[0]  # noqa: E731
-    t = correr(bucle, AHORA, lambda: modo() == "parado_revision")
-    aviso = [c for c in correos if "no conoce" in c.asunto]
-    assert aviso and aviso[0].tipo == "necesita_persona" and aviso[0].captura
-    # Una hora parado: no escribe a beto.
-    for i in range(60):
-        bucle.vuelta(t + timedelta(minutes=i))
-    assert [x["u"] for x in falso.enviados] == ["7001"] and modo() == "parado_revision"
-    bucle.freno.reanudar_manual(t + timedelta(hours=1))  # la persona mira la captura y pulsa «Reanudar»
-    correr(bucle, t + timedelta(hours=1), lambda: estados(conn).get("c2") in TERMINADOS)
+    modos = _modos(bucle, conn)
+    correr(bucle, AHORA, lambda: estados(conn).get("c2") in TERMINADOS and estados(conn).get("c1") in TERMINADOS)
+    assert "parado_revision" not in modos and "frenado" not in modos
+    aviso = [c for c in correos if c.tipo == "aviso"]
+    assert len(aviso) == 1 and aviso[0].captura
+    assert not [c for c in correos if c.tipo == "necesita_persona"]
     assert [x["u"] for x in falso.enviados] == ["7001", "7002"]  # a ana no se le repite
-    # Su mensaje tenía el aviso: no le llegó. Auditoría 29 nov #7: como cualquier privado que no llegó (D47), se le
-    # invita en público a escribir; el privado no se repite.
-    assert estados(conn)["c1"] in ("alt_pendiente", "completado_cerrado", "completado")
+    assert estados(conn)["c1"] in ("completado_cerrado", "completado")
     assert len(privados(falso)["7002"]) == 1
+    ev = conn.execute("SELECT detalle, captura FROM eventos WHERE tipo = 'aviso_tiktok'").fetchone()
+    assert ev["detalle"].startswith("aviso_chat: ") and ev["captura"]

@@ -9,8 +9,6 @@
                       'resumen': 'Pausa normal para ir a ritmo humano. Sigue solo.', 'pasos': ''},
   'pausado':         {'clase': 'gris',  'icono': 'pausa',  'titulo': 'En pausa',
                       'resumen': 'Alguien lo pausó desde este panel.', 'pasos': 'Pulsa «Reanudar» cuando quieras que siga.'},
-  'frenado':         {'clase': 'ambar', 'icono': 'freno',  'titulo': 'Frenado por TikTok',
-                      'resumen': 'TikTok pidió ir más despacio. Espera y sigue solo.', 'pasos': ''},
   'sin_internet':    {'clase': 'ambar', 'icono': 'reloj',  'titulo': 'Sin internet',
                       'resumen': 'La computadora del bot no tiene conexión. Mira cada minuto y sigue solo en cuanto vuelva.', 'pasos': 'Si dura mucho, revisa el wifi de la computadora del bot.'},
   'parado_revision': {'clase': 'rojo',  'icono': 'alerta', 'titulo': 'Necesita a una persona',
@@ -29,7 +27,10 @@
                       'resumen': 'El bot vuelve a ponerse en marcha. En un momento verás su estado.', 'pasos': ''},
 } -%}
 
+{#- 1 dic (decisión del usuario): el bot ya no se frena por errores ni avisos. Una base vieja con modo «frenado» se ve
+    como «Trabajando» (el bot lo pasa a activo al arrancar). -#}
 {%- macro modo_efectivo(modo, pausado, sin_senal=False) -%}
+{%- if modo == 'frenado' -%}{%- set modo = 'activo' -%}{%- endif -%}
 {%- if modo == 'apagado' -%}apagado
 {%- elif sin_senal -%}sin_senal
 {%- elif modo in ('parado_revision', 'sesion_cerrada', 'sin_cuenta') -%}{{ modo }}

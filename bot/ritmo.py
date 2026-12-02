@@ -4,8 +4,8 @@ Decide si AHORA se puede hacer una acción en TikTok y, si no, hasta cuándo esp
 - Presupuesto por hora (últimos 60 min) y por día (últimas 24 h) según el nivel, contado desde `acciones`.
 - Topes por tipo: mensajes y respuestas no pueden comerse más del 75 % del presupuesto horario cada uno.
 - Pausa aleatoria entre acciones (media 3600/acciones_h, ±50 %, nunca menos de `pausa_min_seg`).
-- Descanso largo cada 12–20 acciones: 10–30 min en el nivel 1, proporcional al ritmo en los demás
-  (mismo % de tiempo de descanso en todos los niveles, mínimo 3 min; D20) y descanso diario de 4 h que empieza entre 02:00 y 04:00 (Utah).
+- Descanso corto de 10 min cada 50 personas atendidas y descanso diario de 5 h seguidas que empieza entre la 01:00
+  y las 02:00 (Utah) (1 dic, decisión del usuario; antes: 10–30 min cada 12–20 acciones y 4 h desde las 02:00–04:00).
 - Lecturas: cada 6–12 min y como mucho `tope_lecturas_hora`.
 - Subida de nivel: se PROPONE tras 3 días sin avisos; la confirma una persona (§7.2).
 
@@ -27,27 +27,47 @@ NIVELES: dict[int, tuple[int, int]] = {  # nivel: (acciones por hora, tope por d
     1: (8, 120),
     2: (15, 220),
     3: (25, 380),
-    4: (40, 600),
+    4: (40, 700),  # 1 dic (decisión del usuario): 700 acciones = 350 personas al día con privado + pública
     5: (60, 900),
     6: (90, 1300),
 }
-# D31: el cliente elige la velocidad en el panel, en minutos (cada nivel es una velocidad).
-# Medido con simulación (20 comentarios en 10 min, solo mensajes privados): entre un mensaje y otro, y total.
+# D31: el cliente elige la velocidad en el panel (cada nivel es una velocidad). 1 dic (decisión del usuario): lo que
+# dice Inicio sale de las mismas cuentas que aplica el bot (ver `capacidad` y `estimar_horas` más abajo, comprobadas
+# con tests/test_parametros_inicio.py). «cada» = la pausa media entre una acción y la siguiente (3600 / acciones por
+# hora), sin contar los descansos; antes era un texto escrito a mano y el nivel 1 decía «~9 min» (son 7,5).
+# 1 dic: la de por defecto (nivel 4) es la recomendada; antes lo era la 3 y la 4 salía como «Riesgo alto».
+NOTAS_VELOCIDAD = {1: "La más segura", 2: "Muy segura", 3: "Segura", 4: "Recomendada", 5: "Riesgo alto",
+                   6: "Riesgo muy alto"}
+
+
+def texto_duracion(segundos: float) -> str:
+    """«~40 s», «~2,5 min», «~28 min», «~1 h 50 min», «~2 días» (para el panel y los correos)."""
+    if segundos < 60:
+        return f"~{round(segundos / 5) * 5:.0f} s"
+    minutos = segundos / 60
+    if minutos < 10:
+        medio = round(minutos * 2) / 2
+        return f"~{medio:.0f} min" if medio == int(medio) else f"~{medio:.1f} min".replace(".", ",")
+    if minutos < 60:
+        return f"~{round(minutos):.0f} min"
+    if minutos < 48 * 60:
+        total = round(minutos / 10) * 10
+        h, m = divmod(int(total), 60)
+        return f"~{h} h" + (f" {m} min" if m else "")
+    return f"~{minutos / 1440:.1f} días".replace(".0 días", " días").replace(".", ",")
+
+
 VELOCIDADES: dict[int, dict[str, str]] = {
-    1: {"cada": "~9 min", "veinte": "~3 h 20 min", "nota": "La más segura"},
-    2: {"cada": "~4 min", "veinte": "~1 h 50 min", "nota": "Muy segura"},
-    3: {"cada": "~2,5 min", "veinte": "~1 h 10 min", "nota": "Recomendada"},
-    4: {"cada": "~1,5 min", "veinte": "~40 min", "nota": "Riesgo alto"},
-    5: {"cada": "~1 min", "veinte": "~28 min", "nota": "Riesgo alto"},
-    6: {"cada": "~40 s", "veinte": "~21 min", "nota": "Riesgo muy alto"},
+    n: {"cada": texto_duracion(3600 / por_hora), "nota": NOTAS_VELOCIDAD[n]} for n, (por_hora, _) in NIVELES.items()
 }
-VELOCIDAD_RECOMENDADA = 3
-RIESGO_DESDE = 4  # desde aquí hay que marcar «Entiendo el riesgo»
+VELOCIDAD_RECOMENDADA = 4  # 1 dic: igual que `nivel_ritmo` por defecto (config.DEFAULTS)
+RIESGO_DESDE = 5  # desde aquí hay que marcar «Entiendo el riesgo» (1 dic: el nivel 4 es el de por defecto)
 # Máximo de mensajes privados al día (buenas prácticas investigadas el 25 nov: TikTok vigila sobre todo el total
 # diario de mensajes a quien no te sigue; referencias de 40–60/día en cuentas establecidas y 60–100 en cuentas
 # con mucha confianza). Por encima del recomendado hay que marcar «Entiendo el riesgo».
-TOPES_DM_DIA = (40, 60, 100, 150, 250)
-TOPE_DM_RECOMENDADO = 100
+TOPES_DM_DIA = (40, 60, 100, 150, 250, 300, 400)
+# 1 dic (decisión del usuario, riesgo aceptado por el cliente): 300+ personas al día.
+TOPE_DM_RECOMENDADO = 300
 # Cupo APARTE para quien sigue la cuenta (el mensaje le llega a la bandeja normal, no a «Solicitudes»).
 TOPES_SEGUIDORES_DIA = (0, 50, 100, 200)
 TOPE_SEGUIDORES_RECOMENDADO = 100
@@ -58,7 +78,11 @@ TIPOS_ACCION = ("dm", "respuesta", "respuesta_alt", "fijar", "perfil", "recordat
 TIPOS_RESPUESTA = ("respuesta", "respuesta_alt", "recordatorio", "ya_en_contacto")
 # Lecturas (no escriben nada): cada una con su intervalo en config.
 LECTURAS = {"lectura": "lectura_cada_min", "bandeja": "bandeja_cada_min", "seguidores": "seguidores_cada_min"}
-DESCANSO_MINIMO_MIN = 3  # D20
+DESCANSO_MINIMO_MIN = 3  # D20 (ya no se usa: desde el 1 dic el descanso corto es fijo)
+# 1 dic (decisión del usuario): el descanso corto va por PERSONAS atendidas (`descanso_cada`, 50) y dura
+# `descanso_duracion_min` (10 min), igual en todos los niveles. Cuenta como persona un privado o una respuesta
+# pública de privados cerrados; en «solo públicas», cada respuesta.
+TIPOS_PERSONA = ("dm", "respuesta_alt")
 ZONA = ZoneInfo(config.ZONA_HORARIA)
 
 
@@ -261,15 +285,102 @@ class Ritmo:
         var = cfg["intervalo_variacion"]
         pausa = max(cfg["pausa_min_seg"], media * self.rng.uniform(1 - var, 1 + var))
         self.proxima_accion = ahora + timedelta(seconds=pausa)
+        persona = tipo in TIPOS_PERSONA or (tipo == "respuesta" and cfg.get("modo_publica") == "solo_publicas")
+        if not persona:
+            return
         self.contador += 1
         if self.contador >= self.objetivo:
-            # D20: el descanso escala con el ritmo para ocupar el mismo % del tiempo en todos los niveles.
+            # 1 dic (decisión del usuario): descanso fijo (10 min) cada `descanso_cada` personas (50).
             lo, hi = cfg["descanso_duracion_min"]
-            factor = NIVELES[1][0] / por_hora
-            minutos = max(DESCANSO_MINIMO_MIN, self.rng.uniform(lo, hi) * factor)
-            self.descanso_hasta = ahora + timedelta(minutes=minutos)
+            self.descanso_hasta = ahora + timedelta(minutes=self.rng.uniform(lo, hi))
             self.contador = 0
             self.objetivo = self._nuevo_objetivo()
+
+
+# ---------------------------------------------------------------- lo que dice Inicio
+# 1 dic (decisión del usuario): el bot trabaja exactamente con los parámetros de Inicio. Estas cuentas son la única
+# fuente de lo que Inicio promete («20 comentarios en ~X», «Todas atendidas en ~X», el máximo real al día) y usan
+# los mismos números que `Ritmo`: pausa media, descanso cada 50 personas, descanso diario, cupos por hora (total y
+# 75 % por tipo) y topes por día (del nivel y de mensajes privados). tests/test_parametros_inicio.py las compara
+# con una simulación de 48 h del propio `Ritmo`.
+
+# Acciones que gasta cada comentario según la forma de responder (Ajustes): «todos» = privado + respuesta pública;
+# «solo_cerrados» = solo el privado (la respuesta pública solo si los tiene cerrados); «solo_publicas» = solo la pública.
+ACCIONES_POR_COMENTARIO = {"todos": 2, "solo_cerrados": 1, "solo_publicas": 1}
+
+
+def _media_max(minimo: float, a: float, b: float) -> float:
+    """Media de max(minimo, X) con X uniforme entre a y b."""
+    if b <= minimo:
+        return minimo
+    if a >= minimo:
+        return (a + b) / 2
+    return (minimo * (minimo - a) + (b * b - minimo * minimo) / 2) / (b - a)
+
+
+def pausa_media_seg(cfg: dict, nivel: int | None = None) -> float:
+    """Pausa media entre dos acciones (lo que hace `Ritmo.hecho`): media 3600/por_hora ±variación, con mínimo."""
+    media = 3600 / NIVELES[nivel or cfg["nivel_ritmo"]][0]
+    var = cfg["intervalo_variacion"]
+    return _media_max(cfg["pausa_min_seg"], media * (1 - var), media * (1 + var))
+
+
+def descanso_medio_seg(cfg: dict, nivel: int | None = None) -> float:
+    """Duración media del descanso corto (1 dic: fija, igual en todos los niveles)."""
+    lo, hi = cfg["descanso_duracion_min"]
+    return 60 * (lo + hi) / 2
+
+
+def capacidad(cfg: dict, nivel: int | None = None) -> dict[str, float]:
+    """Lo que el bot puede hacer con estos ajustes, de media:
+    - `seg_por_accion`: tiempo medio entre acciones contando los descansos cortos (no el diario);
+    - `comentarios_hora`: comentarios atendidos por hora de trabajo (con los cupos por hora);
+    - `comentarios_dia`: comentarios al día (descanso diario, tope de acciones del nivel y tope de privados a quien no
+      sigue la cuenta: el cálculo es prudente y no cuenta con el cupo extra de seguidores, que depende de quién siga);
+    - `privados_dia`: máximo real de privados al día (los dos cupos), que puede quedar por debajo de «A + B»."""
+    nivel = nivel or cfg["nivel_ritmo"]
+    por_hora, por_dia = NIVELES[nivel]
+    lo, hi = cfg["descanso_cada"]
+    modo = cfg.get("modo_publica", "todos")
+    por_comentario = ACCIONES_POR_COMENTARIO.get(modo, 2)
+    # 1 dic: el descanso corto va por personas: uno cada `descanso_cada` personas = esas × acciones por persona.
+    seg = pausa_media_seg(cfg, nivel) + descanso_medio_seg(cfg, nivel) / ((lo + hi) / 2 * por_comentario)
+    hora = min(por_hora, 3600 / seg) / por_comentario
+    con_privado = modo != "solo_publicas"
+    con_publica = modo in ("todos", "solo_publicas")
+    if con_privado:
+        hora = min(hora, max(1, math.floor(por_hora * cfg["tope_dm_hora"])))
+    if con_publica:
+        hora = min(hora, max(1, math.floor(por_hora * cfg["tope_resp_hora"])))
+    trabajo_h = 24 - cfg["descanso_diario_horas"]
+    dia = min(hora * trabajo_h, por_dia / por_comentario)
+    privados = min(dia, cfg["tope_dm_dia"] + cfg["tope_dm_seguidores_dia"]) if con_privado else 0
+    if con_privado:
+        dia = min(dia, cfg["tope_dm_dia"])
+    return {"seg_por_accion": seg, "comentarios_hora": hora, "comentarios_dia": dia, "privados_dia": privados}
+
+
+def estimar_horas(cfg: dict, comentarios: int, nivel: int | None = None) -> float:
+    """Horas hasta atender `comentarios` empezando ahora: cada día lleno de cupo cuenta 24 h (el cupo es de 24 h) y el
+    resto va al ritmo por hora (si le cae el descanso diario de 5 h, tarda eso más)."""
+    if comentarios <= 0:
+        return 0.0
+    cap = capacidad(cfg, nivel)
+    dias = math.ceil(comentarios / cap["comentarios_dia"]) - 1
+    resto = comentarios - dias * cap["comentarios_dia"]
+    horas = resto / cap["comentarios_hora"]
+    return dias * 24 + horas
+
+
+def resumen_velocidad(cfg: dict) -> dict[str, str | int]:
+    """Lo que enseña Inicio de la velocidad elegida (todo sale de `capacidad`)."""
+    cap = capacidad(cfg)
+    tope = cfg["tope_dm_dia"] + cfg["tope_dm_seguidores_dia"]
+    real = math.floor(cap["privados_dia"])
+    return {"cada": VELOCIDADES[cfg["nivel_ritmo"]]["cada"],
+            "veinte": texto_duracion(estimar_horas(cfg, 20) * 3600),
+            # Solo si la velocidad no da para llegar al máximo elegido (p. ej. nivel 1: unos 60 al día).
+            "privados_dia_real": real if cfg.get("modo_publica") != "solo_publicas" and real < tope else 0}
 
 
 # ---------------------------------------------------------------- niveles

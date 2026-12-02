@@ -221,16 +221,39 @@ TEXTOS_SEGUIDOR_NUEVO = ("empezó a seguirte", "empezo a seguirte", "te sigue", 
 DIALOGOS_CONOCIDOS = ("notificaciones", "notifications", "desktop-playback-caption-modal")
 
 # POR CALIBRAR (salvo «maximum number of attempts», visto en A3): textos de avisos conocidos de TikTok.
-# Solo se buscan dentro de zonas de aviso (ver vigia.py).
+# Solo se buscan dentro de zonas de aviso (ver vigia.py). Desde el 1 dic (decisión del usuario) un aviso ya no para el
+# bot: se apunta como evento y como mucho un correo cada 6 h. Aun así interrumpe lo que se estaba haciendo, así que
+# solo frases que hablan de NUESTRA cuenta o de nuestro ritmo. Fuera (revisión 1 dic, falsos avisos):
+# - «try again later» / «inténtalo de nuevo más tarde» a secas: es el error genérico de TikTok («Algo salió mal.
+#   ¡Lo sentimos! Inténtalo de nuevo más tarde», visto en la fixture perfil_sin_sesion) o de una red lenta, no un
+#   aviso de ritmo. El aviso real dice además «too many…» / «demasiados…» / «número máximo de intentos».
+# - «can't send messages» / «no puedes enviar mensajes» a secas: es también el texto del chat de quien tiene los
+#   privados cerrados (`chat_cerrado`): es la OTRA persona, no nuestra cuenta.
+# - «restringid», «restricted», «violat», «banned», «suspendid» sueltos: salen en «Modo restringido», vídeos «con
+#   restricción de edad», menús de denunciar, etc. Se buscan frases que nombran a la cuenta o la sanción.
 AVISOS: dict[str, tuple[str, ...]] = {
     "demasiado_rapido": (
         "demasiado rápido", "demasiado rapido", "too fast", "tapping too fast", "slow down",
         "maximum number of attempts", "número máximo de intentos", "numero maximo de intentos",
-        "too many requests", "demasiadas solicitudes", "try again later", "inténtalo de nuevo más tarde",
+        "too many attempts", "demasiados intentos", "too many requests", "demasiadas solicitudes",
     ),
     "restringido": (
-        "restringid", "restricted", "temporarily blocked", "bloqueado temporalmente",
-        "can't send messages", "no puedes enviar mensajes", "violat", "infracción", "suspendid", "banned",
+        # cuenta o función restringida / bloqueada por un tiempo
+        "restringida temporalmente", "restringido temporalmente", "restringidas temporalmente",
+        "restringidos temporalmente", "temporalmente restringid", "cuenta restringida", "cuenta está restringida",
+        "cuenta esta restringida", "cuenta ha sido restringida", "se te ha restringido", "has sido restringid",
+        "temporarily restricted", "account is restricted", "account has been restricted", "account was restricted",
+        "restricted from", "you're restricted", "you’re restricted",
+        "temporarily blocked", "bloqueado temporalmente", "bloqueada temporalmente",
+        "temporarily prevented", "impedido temporalmente",
+        "can't send messages for now", "can’t send messages for now", "no puedes enviar mensajes por ahora",
+        "no puedes enviar mensajes temporalmente",
+        # sanción por las normas de la comunidad / cuenta suspendida o vetada
+        "community guidelines violation", "community guideline violation", "violations of our community guidelines",
+        "infracciones de las normas", "infracción de las normas", "infraccion de las normas",
+        "account suspended", "account has been suspended", "account was suspended", "cuenta suspendida",
+        "cuenta ha sido suspendida", "account banned", "account has been banned", "account was banned",
+        "permanently banned", "cuenta vetada", "cuenta ha sido vetada", "cuenta ha sido bloqueada",
     ),
     "verificacion": (
         "verifica que eres tú", "verifica que eres tu", "verify it's you", "verify it’s you",
@@ -241,16 +264,21 @@ AVISOS: dict[str, tuple[str, ...]] = {
 # POR CALIBRAR: aviso rojo bajo NUESTRO mensaje en el chat (`chat_aviso_mensaje`, dm-warning). El vigía no lo lee
 # (está dentro de la lista del chat). Textos en inglés del repositorio 11AnJo/tiktok_dm (auditoría 28 nov); los de
 # español son suposiciones. Se busca en minúsculas y con el apóstrofo recto. Se mira en este orden; lo que no
-# encaja en ninguno es «desconocido» (auditoría 28 nov, D65): captura, cuenta como «no llegó» y, si se repite,
-# pausa de privados. Antes se trataba como «cerrado» sin más.
+# encaja en ninguno es «desconocido» (auditoría 28 nov, D65): captura y aviso «aviso_chat». Desde el 1 dic
+# (decisión del usuario) ningún aviso para el bot: el núcleo lo apunta como evento y sigue.
 AVISOS_CHAT: dict[str, tuple[str, ...]] = {
-    # → freno «demasiado_rapido» (vigía/freno)
+    # → aviso «demasiado_rapido» (se apunta; el bot sigue: 1 dic)
     "demasiado_rapido": (
         "too fast", "take a rest", "demasiado rápido", "demasiado rapido", "tómate un descanso", "tomate un descanso",
     ),
-    # → freno «restringido»: es NUESTRA cuenta la que no puede enviar
+    # → aviso «restringido» (se apunta; el bot sigue: 1 dic): es NUESTRA cuenta la que no puede enviar.
+    # Revisión 1 dic: antes bastaba «temporalmente», que también sale cuando es la OTRA cuenta la que no está
+    # disponible por un tiempo («esta cuenta no está disponible temporalmente»). Lo que no encaje cae en
+    # «desconocido» (aviso «aviso_chat»): no se pierde.
     "restringido": (
-        "temporarily prevented", "you're temporarily", "temporalmente",
+        "temporarily prevented", "you're temporarily", "se te ha impedido temporalmente", "impedido temporalmente",
+        "estás temporalmente", "estas temporalmente", "temporalmente no puedes", "no puedes enviar mensajes temporalmente",
+        "restringido temporalmente", "restringida temporalmente",
     ),
     # → «bloqueado» (como el 7195): TikTok rechazó ese mensaje
     "rechazado": (
@@ -259,7 +287,7 @@ AVISOS_CHAT: dict[str, tuple[str, ...]] = {
     # → «cerrado»: es la OTRA persona la que no puede recibir. Solo frases que la nombran SIN DUDA («this user», «el
     # receptor», «la cuenta con la que intentas…»): auditoría 28 nov, «limit reached» o «can't send or receive
     # messages» a secas también pueden ser de NUESTRA cuenta, y entonces tienen que caer en «desconocido» (captura y
-    # pausa), no aquí. Inglés del repositorio 11AnJo/tiktok_dm; español, supuesto (POR CALIBRAR).
+    # aviso), no aquí. Inglés del repositorio 11AnJo/tiktok_dm; español, supuesto (POR CALIBRAR).
     "cerrado": (
         "this user's privacy settings", "this user is unable to receive", "due to receiver's settings",
         "only friends can send messages", "the account you are trying to contact",

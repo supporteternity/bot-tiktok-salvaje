@@ -9,6 +9,8 @@ Auditoría 28 nov (ideas del repositorio 11AnJo/tiktok_dm):
   cuenta del cliente es de empresa) `PantallasTikTok` lo apunta y repite con `ctx.empresa`: el chat se abre SIEMPRE
   con el enlace directo y la escena de empresa (`url_chat(..., empresa=True)`, como 11AnJo/tiktok_dm); el número
   interno, si no se sabe, se lee del perfil. Si ni así se puede, el aviso sube y el bot para (no escribe a ciegas).
+- Avisos de TikTok (rojo bajo nuestro mensaje): se lanza AvisoTikTok y el núcleo lo apunta. Desde el 1 dic (decisión
+  del usuario) un aviso ya no para el bot ni pausa los privados; aquí no se espera ni se cierra nada por un aviso.
 
 Cómo se sabe que un mensaje es nuestro (visto en fixtures reales): el avatar de cada mensaje enlaza al
 perfil de quien lo envió (`a[href="/@cuenta"]`).
@@ -227,7 +229,7 @@ def _abrir_empresa(ctx: Contexto, usuario: str, user_id: str | None, solo_mirar:
             # Auditoría 30 nov (M2): tras enviar el PRIMER mensaje a alguien, la cabecera puede seguir en «@» y la
             # lista sin marcar nada (visto el 27 nov). Solo se va a MIRAR: el enlace lleva su número y no hay ni
             # otro @ ni otra conversación seleccionada; `_guardado` busca además nuestro texto. Sin esto, cada
-            # primer privado contaba como «no llegó» y diez seguidos pausaban los privados.
+            # primer privado contaba como «no llegó».
             return
     elif not solo_mirar:
         log.info("Chat nuevo con @%s (cuenta de empresa): cabecera vacía, nada seleccionado y sin mensajes", usuario)
@@ -448,7 +450,7 @@ def _guardado(ctx: Contexto, usuario: str, texto: str, user_id: str | None = Non
         if not ctx.empresa:
             raise
         # Cuenta de empresa (revisión 30 nov): sin perfil que lo confirme, la cabecera puede seguir en «@» tras enviar.
-        # El mensaje ya salió de pantalla: «dudoso» (nunca se reenvía), no un error técnico que acabe pausando al bot.
+        # El mensaje ya salió de pantalla: «dudoso» (nunca se reenvía), no un error técnico (pausa de 30 min).
         log.warning("No se pudo confirmar el chat con @%s al comprobar el envío: %s", usuario, e.detalle)
         return "dudoso"
     propios = _propios(ctx)
@@ -495,16 +497,17 @@ def _por_aviso(ctx: Contexto, usuario: str, mensaje) -> ResultadoEnvio | None:
         return None
     clase = clasificar_aviso(texto_aviso)
     if clase in ("demasiado_rapido", "restringido"):
-        # Es un aviso sobre NUESTRA cuenta: se frena como con los avisos del vigía (auditoría 28 nov).
+        # Es un aviso sobre NUESTRA cuenta: sube como los avisos del vigía (auditoría 28 nov). Desde el 1 dic el núcleo
+        # solo lo apunta y el bot sigue (decisión del usuario).
         raise AvisoTikTok(clase, f"Aviso de TikTok bajo el mensaje a @{usuario}: «{texto_aviso}»",
                           _captura(ctx, f"aviso-chat-{clase}"))
     if clase == "rechazado":
         log.warning("TikTok rechazó el mensaje a @%s: %s", usuario, texto_aviso)
         return "bloqueado"
     if clase == "desconocido":
-        # D67 (decisión del usuario, 28 nov; CLAUDE.md: ante un aviso de TikTok el bot se para y avisa a una persona):
-        # un aviso que el bot no conoce puede ser sobre NUESTRA cuenta. Se para al PRIMERO, con captura, y espera a
-        # que una persona lo mire y pulse «Reanudar». (Antes, D65, seguía y solo pausaba los privados al tercero.)
+        # D67: un aviso que el bot no conoce puede ser sobre NUESTRA cuenta: sube al PRIMERO, con captura. Desde el
+        # 1 dic (decisión del usuario y del cliente) el núcleo lo apunta como evento y el bot sigue; ya no se para a
+        # esperar a una persona.
         log.warning("Aviso desconocido bajo el mensaje a @%s: %s", usuario, texto_aviso)
         raise AvisoTikTok("aviso_chat", f"Aviso que el bot no conoce bajo el mensaje a @{usuario}: «{texto_aviso}»",
                           _captura(ctx, "aviso-chat-desconocido"))
@@ -541,6 +544,6 @@ def ya_enviado(ctx: Contexto, usuario: str, user_id: str | None = None) -> bool 
         return None
     propios = _propios(ctx)
     if ctx.aparece(propios, ctx.verificar_ms):
-        # Nuestro último mensaje con aviso rojo debajo (p. ej. el bot frenó por ese aviso): no le llegó.
+        # Nuestro último mensaje con aviso rojo debajo (p. ej. el corte fue por ese aviso): no le llegó.
         return not _aviso_de(propios.nth(propios.count() - 1))
     return False

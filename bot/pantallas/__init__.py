@@ -54,7 +54,11 @@ class AvisoTikTok(Exception):
     `clase`: demasiado_rapido | restringido | desconocido | captcha | verificacion | sesion_cerrada |
     cuenta_empresa (TikTok llevó al Centro para empresas; PantallasTikTok repite con la escena de empresa y
     solo sube si ni así se puede) |
-    aviso_chat (aviso rojo desconocido bajo nuestro mensaje: se para y espera a una persona, D67)
+    aviso_chat (aviso rojo desconocido bajo nuestro mensaje, D67)
+
+    Las pantallas solo lo lanzan; qué se hace lo decide el núcleo. Desde el 1 dic (decisión del usuario y del cliente):
+    demasiado_rapido, restringido, desconocido y aviso_chat se apuntan como evento y el bot sigue; captcha,
+    verificacion, sesion_cerrada y cuenta_empresa paran el bot hasta que una persona lo mire.
     """
 
     def __init__(self, clase: str, detalle: str = "", captura: str | None = None):
@@ -73,7 +77,7 @@ class ErrorPantalla(Exception):
 class ChatSinConfirmar(ErrorPantalla):
     """30 nov (primeros días con el cliente): se abrió un chat pero no se pudo confirmar que fuera el de esa persona,
     así que no se escribió nada. Repetirlo da lo mismo cada vez (es cómo TikTok enseña ESE chat), así que el ejecutor
-    no lo reintenta ni lo cuenta para el freno: se le contesta en público, como a quien tiene los privados cerrados."""
+    no lo reintenta ni lo cuenta como error técnico: se le contesta en público, como a quien tiene los privados cerrados."""
 
 
 class Pantallas(Protocol):
@@ -109,7 +113,7 @@ class Pantallas(Protocol):
         """Publica el comentario fijado en el reel y lo fija arriba (modo solo_cerrados)."""
 
     def en_blanco(self) -> None:
-        """Deja el navegador en una pestaña en blanco (durante frenos y descansos: nada en TikTok)."""
+        """Deja el navegador en una pestaña en blanco (durante pausas, paradas y descansos: nada en TikTok)."""
 
     def autoprueba(self) -> tuple[bool, str]:
         """Abre cada pantalla SIN actuar y comprueba que encuentra los selectores. (ok, detalle)"""

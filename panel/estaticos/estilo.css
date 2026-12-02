@@ -828,3 +828,6 @@ html.con-js #form-correo.plegado { display: none; }
 .acciones-usuario { display: flex; flex-wrap: wrap; gap: var(--e2); align-items: center; justify-content: flex-end; }
 .acciones-usuario form { display: inline-flex; gap: var(--e2); align-items: center; flex-wrap: wrap; }
 .acciones-usuario input, .acciones-usuario select { min-height: 40px; max-width: 170px; }
+
+/* 1 dic: dos botones de descarga en Registro (CSV de comentarios y actividad para soporte) */
+.acciones-encabezado { display: flex; flex-wrap: wrap; gap: var(--e2); }

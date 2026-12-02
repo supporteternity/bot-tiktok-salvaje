@@ -107,18 +107,38 @@ def test_lecturas_respetan_su_ritmo_y_se_apuntan(b, conn):
     assert conn.execute("SELECT COUNT(*) FROM acciones WHERE tipo='lectura'").fetchone()[0] == len(momentos)
 
 
-def test_aviso_de_tiktok_frena_avisa_y_no_toca_tiktok_durante_la_espera(b, conn):
+def test_1dic_aviso_de_tiktok_no_frena_avisa_una_vez_y_sigue_a_su_ritmo(b, conn):
+    """1 dic (decisión del usuario): ante un aviso de TikTok el bot sigue trabajando. Queda en el registro, sale un
+    correo informativo (como mucho uno cada 6 h) y la lectura que se cortó espera su turno normal: no se repite
+    cada segundo."""
     b.detector.aviso = AvisoTikTok("demasiado_rapido", "Vas muy rápido", "a.png")
     b.vuelta(T0)
-    assert estado_bot(conn)["modo"] == "frenado"
-    assert b.alertas_enviadas and b.alertas_enviadas[0].tipo == "frenado"
+    assert estado_bot(conn)["modo"] == "activo"
+    assert [a.tipo for a in b.alertas_enviadas] == ["aviso"]
+    correr(b, T0 + timedelta(seconds=1), 1)  # el aviso sigue saliendo en cada lectura durante 1 h
+    avisos = conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'aviso_tiktok'").fetchone()[0]
+    assert 2 <= avisos <= 30  # una por turno de lectura, no una por segundo
+    assert [a.tipo for a in b.alertas_enviadas] == ["aviso"]  # un solo correo en esas horas
+    assert estado_bot(conn)["modo"] == "activo"
     b.detector.aviso = None
     meter_comentario(conn, "c1", "ana")
-    correr(b, T0 + timedelta(minutes=1), 3)
-    assert b.detector.lecturas == [] and b.pantallas.envios == []
-    assert b.pantallas.blancos >= 1
-    correr(b, T0 + timedelta(hours=24, minutes=1), 0.3)  # pasa la espera de 24 h
-    assert estado_bot(conn)["modo"] == "activo" and len(b.pantallas.envios) == 1
+    correr(b, T0 + timedelta(hours=1, minutes=1), 0.3)
+    assert len(b.pantallas.envios) == 1 and b.detector.lecturas
+
+
+def test_1dic_aviso_en_la_autoprueba_no_la_repite_en_cada_vuelta(b, conn):
+    ini, fin = b.ritmo.descanso_diario(T0 + timedelta(days=1))
+
+    def con_aviso():
+        b.pantallas.autopruebas += 1
+        raise AvisoTikTok("desconocido", "Ventana rara")
+
+    b.pantallas.autoprueba = con_aviso
+    correr(b, ini + timedelta(minutes=5), 1)
+    assert b.pantallas.autopruebas == 1
+    assert estado_bot(conn)["modo"] == "descansando"
+    ev = conn.execute("SELECT detalle FROM eventos WHERE tipo='autoprueba'").fetchall()
+    assert len(ev) == 1 and "aviso" in ev[0][0]
 
 
 def test_captcha_parado_hasta_que_una_persona_reanude(b, conn):
@@ -370,22 +390,49 @@ def test_cortes_de_red_sueltos_entre_lecturas_buenas_no_paran_el_bot(b, conn):
     assert errores >= 2 * 5  # más de 5 cortes en total…
     assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'pausa_errores'").fetchone()[0] == 0  # …pero sueltos
     assert estado_bot(conn)["modo"] not in ("frenado", "parado_revision")
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'errores_seguidos'").fetchone()[0] == 0
 
 
-def test_cinco_fallos_seguidos_sin_nada_bueno_en_medio_siguen_pausando(b, conn):
-    def falla(_ahora):
+def test_1dic_lectura_que_falla_siempre_no_para_ni_se_repite_en_bucle_cerrado(b, conn):
+    """1 dic (decisión del usuario): ya no hay pausa de 30 min tras 5 errores seguidos. Para no martillar una página
+    rota, cada lectura fallida deja apuntado su turno del ritmo: la siguiente espera su intervalo normal (6–12 min), no
+    la vuelta siguiente. El bot sigue `activo` y, con 5 o más seguidos, avisa por correo una sola vez en 6 h."""
+    intentos = []
+
+    def falla(ahora):
+        intentos.append(ahora)
         raise TimeoutError("Page.goto: Timeout 20000ms exceeded.")
 
     b.detector.leer = falla
-    t = T0
-    for _ in range(5):
-        t += timedelta(seconds=b.vuelta(t))
-    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'pausa_errores'").fetchone()[0] == 1
+    correr(b, T0, 3)
+    assert estado_bot(conn)["modo"] == "activo"
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'pausa_errores'").fetchone()[0] == 0
+    assert 5 <= len(intentos) <= 3 * 60 // 6 + 1  # una vez por turno del ritmo, no cada minuto (antes de 1 dic: 180)
+    assert all(t2 - t1 >= timedelta(minutes=5) for t1, t2 in zip(intentos, intentos[1:]))
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'errores_seguidos'").fetchone()[0] == 1
+    correos = [a for a in b.alertas_enviadas if "errores" in a.asunto]
+    assert len(correos) == 1 and correos[0].tipo == "aviso"
+
+
+def test_1dic_lectura_de_bandeja_que_falla_con_error_inesperado_espera_su_turno(b, conn):
+    config.guardar(conn, "leer_bandeja", True)
+    intentos = []
+
+    def falla(ahora):
+        intentos.append(ahora)
+        raise RuntimeError("algo raro")
+
+    b.lector.leer = falla
+    b.pantallas.leer_bandeja = lambda *a, **k: []  # que el bucle la intente
+    correr(b, T0, 2)
+    assert estado_bot(conn)["modo"] == "activo"
+    assert 1 <= len(intentos) <= 2 * 60 // 4 + 1  # no en cada vuelta: su intervalo normal (4–8 min)
+    assert all(t2 - t1 >= timedelta(minutes=4) for t1, t2 in zip(intentos, intentos[1:]))
 
 
 def test_si_fallan_los_envios_las_lecturas_buenas_no_tapan_los_errores(b, conn):
-    """Lo contrario: si TikTok cambia el chat y TODOS los privados fallan, el bot tiene que pausar y avisar
-    aunque entre envío y envío las lecturas de comentarios salgan bien."""
+    """Lo contrario: si TikTok cambia el chat y TODOS los privados fallan, el bot tiene que avisar aunque entre envío
+    y envío las lecturas de comentarios salgan bien. 1 dic: avisa (correo informativo), pero ya no se pausa."""
     from bot.pantallas import ErrorPantalla
 
     config.guardar(conn, "modo_publica", "todos")
@@ -396,7 +443,9 @@ def test_si_fallan_los_envios_las_lecturas_buenas_no_tapan_los_errores(b, conn):
             meter_comentario(conn, f"c{i}", f"u{i}", hace_min=0)
             i += 1
         t += timedelta(seconds=b.vuelta(t))
-    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'pausa_errores'").fetchone()[0] >= 1
+        assert estado_bot(conn)["modo"] not in ("frenado", "parado_revision")
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'pausa_errores'").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'errores_seguidos'").fetchone()[0] >= 1
 
 
 def test_cada_accion_apunta_cuanto_tardo(b, conn, monkeypatch):

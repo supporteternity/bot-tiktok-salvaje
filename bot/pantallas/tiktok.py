@@ -1,7 +1,9 @@
 """PantallasTikTok: la implementación real (Playwright) del contrato `Pantallas` sobre el Navegador del bot.
 
 - Tras cada paso se llama al vigía (`vigia.revisar`): si hay aviso, captcha, verificación o sesión
-  cerrada, lanza AvisoTikTok y el bucle frena. Nunca se resuelve nada solo.
+  cerrada, lanza AvisoTikTok y el núcleo decide. Desde el 1 dic (decisión del usuario) un aviso de TikTok solo se
+  apunta y el bot sigue; captcha, verificación y sesión cerrada sí lo paran hasta que una persona lo mire. Nunca se
+  resuelve nada solo.
 - En `modo_prueba` (simulado=True) se hace todo menos pulsar enviar/publicar.
 - La cuenta propia y la velocidad de tecleo se leen de `config` en cada llamada (el panel puede cambiarlas).
 - Cuenta de empresa (30 nov, la del cliente lo es): la primera vez que TikTok lleva al bot al «Centro para empresas»
@@ -61,7 +63,7 @@ class PantallasTikTok:
             pagina.on("crash", lambda *_: setattr(self, "caida", True))
 
     def comprobar_navegador(self) -> None:
-        """Cada vuelta del bucle (también en pausa o frenado): si cerraron Chrome, NavegadorCerrado.
+        """Cada vuelta del bucle (también en pausa o parado): si cerraron Chrome, NavegadorCerrado.
         Se le pregunta de verdad al navegador: mientras el bot duerme, Playwright no se entera del cierre y
         `is_closed()` seguiría diciendo que está abierta."""
         self._vivo()

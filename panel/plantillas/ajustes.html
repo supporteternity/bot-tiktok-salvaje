@@ -97,6 +97,11 @@
       <input id="landing" type="url" name="landing" value="{{ cfg.landing }}" placeholder="https://academia.com/clase-gratis" inputmode="url">
       <p class="ayuda">La página de la academia a la que el bot manda a cada persona (por ejemplo, la de la clase gratis). Va dentro del mensaje privado, en el lugar de <code>{landing}</code>.</p>
     </div>
+    <div class="campo">
+      <label for="intentos-dm">Si el mensaje privado no sale, intentarlo… (veces) antes de responder en público</label>
+      <input id="intentos-dm" class="corto" type="number" min="1" max="5" name="intentos_dm_antes_de_publica" value="{{ cfg.intentos_dm_antes_de_publica }}" inputmode="numeric">
+      <p class="ayuda">Si tras estos intentos el privado sigue sin salir, el bot le contesta el comentario en público pidiéndole que te escriba (el texto de «mensajes cerrados»). De 1 a 5; recomendado: 3.</p>
+    </div>
   </section>
 
   <section class="tarjeta" aria-labelledby="t-quien">

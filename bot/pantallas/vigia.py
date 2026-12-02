@@ -1,5 +1,9 @@
 """Vigía (PLAN-OFICIAL §9 P5/P6, tarea B2): tras CADA paso en el navegador se revisa la pantalla.
-Si hay algo que no sea normal, se lanza AvisoTikTok y el bucle frena. Ante la duda, parar.
+Si hay algo que no sea normal, se lanza AvisoTikTok y el núcleo decide qué hacer. Desde el 1 dic (decisión del
+usuario y del cliente) un aviso de TikTok (demasiado_rapido, restringido, desconocido) ya no para el bot: se apunta
+como evento y el bot sigue. Solo paran captcha, verificación, sesión cerrada y cuenta de empresa (TikTok tapa la
+página y no se puede seguir). Aun así, cada aviso interrumpe lo que se estaba haciendo: por eso las frases y las
+zonas de aviso tienen que ser estrictas (revisión 1 dic, falsos avisos).
 
 Señales (de más a menos fiables):
 - Sesión: el JSON que trae la propia página (`webapp.app-context.user`) dice qué cuenta está dentro.
@@ -7,7 +11,9 @@ Señales (de más a menos fiables):
 - Captcha: elementos con "captcha" en id/clase/data-e2e o iframes de verificación.
 - Avisos (demasiado rápido, restringido, verificación): textos dentro de ZONAS DE AVISO (role alert/status/
   dialog, aria-live, clases toast/modal/notice…). Nunca en el resto de la página, donde están los
-  comentarios de la gente («vas demasiado rápido» en un comentario no es un aviso), ni en scripts.
+  comentarios de la gente («vas demasiado rápido» en un comentario no es un aviso), ni en scripts, ni en el
+  contenido de la gente aunque esté dentro de una zona (comentarios, descripciones, mensajes, nombres, bios), ni en
+  los tooltips (textos de ayuda al pasar el ratón: repiten el texto recortado de un comentario o de un título).
 - Ventana modal (aria-modal / alertdialog) que no está en la lista de conocidas → desconocido.
 
 Los textos de P5 están sacados de avisos conocidos de TikTok; se confirman con capturas reales
@@ -43,7 +49,32 @@ def texto_visible(html: str) -> str:
 
 
 _VACIAS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
-_CLASES_AVISO = re.compile(r"toast|snackbar|notice|alert|modal|tooltip|banner|popup", re.I)
+# Revisión 1 dic: sin «tooltip». Un tooltip es el texto de ayuda que sale al pasar el ratón (en las capturas reales:
+# «Publicar video», «Ver las ofertas de Black Friday») o el texto entero de un comentario o un título recortado de
+# Studio, que es de la gente. Los avisos de TikTok salen en toasts y ventanas, no ahí.
+_CLASES_AVISO = re.compile(r"toast|snackbar|notice|alert|modal|banner|popup", re.I)
+# Freno falso del 30 nov (cliente 1, «demasiado rápido»): clases que llevan esas palabras pero NO son un aviso.
+# «TUXTooltip-reference» y «Tooltip__root» envuelven el elemento normal sobre el que sale un tooltip (el menú, títulos
+# y textos recortados de Studio…); «TUXAlertBadgeDot» es el punto rojo de «hay novedades». Leer lo de dentro como
+# aviso hacía que el texto de cualquiera («hablas demasiado rápido») frenara el bot 24 h.
+_CLASES_NO_AVISO = re.compile(r"reference|tooltip__root|badge", re.I)
+# Contenido de la gente (comentarios, descripciones de vídeos, mensajes): nunca es un aviso, aunque TikTok lo meta
+# dentro de una ventana o un tooltip. Revisión 1 dic: también nombres, bios y la vista previa de cada chat de la lista
+# y de las notificaciones (`data-e2e`), y los comentarios de TikTok Studio, que no llevan `data-e2e` sino `data-tt`
+# («components_CommentList_…», «components_MessageCell_…», «components_TUXTextWithMention_…»; studio_comentarios.html).
+_CONTENIDO_DE_GENTE = re.compile(r"comment|desc|dm-new-message|chat-item|message-text|caption|user-bio|user-title|"
+                                 r"user-subtitle|nickname|uniqueid|conversation-item|inbox-title|inbox-content", re.I)
+_CONTENIDO_DE_GENTE_STUDIO = re.compile(r"^components_(?:CommentList|CommentCell|MessageCell|TUXTextWithMention)_")
+
+
+def _clase_de_aviso(clases: str) -> bool:
+    # Basta una clase de envoltorio («TUXTooltip-reference css-…--StyledTUXTooltip»): el elemento entero no es aviso.
+    return bool(_CLASES_AVISO.search(clases)) and not _CLASES_NO_AVISO.search(clases)
+
+
+def _es_contenido_de_gente(atributos: dict[str, str]) -> bool:
+    return bool(_CONTENIDO_DE_GENTE.search(atributos.get("data-e2e") or "")
+                or _CONTENIDO_DE_GENTE_STUDIO.search(atributos.get("data-tt") or ""))
 
 
 def _es_zona_aviso(atributos: dict[str, str]) -> bool:
@@ -52,8 +83,9 @@ def _es_zona_aviso(atributos: dict[str, str]) -> bool:
     rol = (atributos.get("role") or "").lower()
     if rol == "log":
         return False  # lista de mensajes del chat (aria-live): son mensajes de la gente o nuestros, no avisos
-    return (rol in ("alert", "alertdialog", "status", "dialog") or "aria-live" in atributos
-            or atributos.get("aria-modal") == "true" or bool(_CLASES_AVISO.search(atributos.get("class") or "")))
+    vivo = (atributos.get("aria-live") or "").lower() in ("polite", "assertive")  # «off» = no anuncia nada
+    return (rol in ("alert", "alertdialog", "status", "dialog") or vivo
+            or atributos.get("aria-modal") == "true" or _clase_de_aviso(atributos.get("class") or ""))
 
 
 class _TextoDeAvisos(HTMLParser):
@@ -61,8 +93,9 @@ class _TextoDeAvisos(HTMLParser):
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.pila: list[bool] = []  # por cada etiqueta abierta: ¿abre una zona de aviso?
+        self.pila: list[tuple[bool, bool]] = []  # por cada etiqueta abierta: (¿abre zona de aviso?, ¿de la gente?)
         self.zonas = 0
+        self.gente = 0
         self.ignorar = 0
         self.trozos: list[str] = []
 
@@ -71,19 +104,23 @@ class _TextoDeAvisos(HTMLParser):
             return
         if tag in ("script", "style", "noscript", "template"):
             self.ignorar += 1
-        zona = _es_zona_aviso({k: v or "" for k, v in attrs})
-        self.pila.append(zona)
+        atributos = {k: v or "" for k, v in attrs}
+        zona, gente = _es_zona_aviso(atributos), _es_contenido_de_gente(atributos)
+        self.pila.append((zona, gente))
         self.zonas += zona
+        self.gente += gente
 
     def handle_endtag(self, tag):
         if tag in _VACIAS or not self.pila:
             return
         if tag in ("script", "style", "noscript", "template"):
             self.ignorar = max(0, self.ignorar - 1)
-        self.zonas -= self.pila.pop()
+        zona, gente = self.pila.pop()
+        self.zonas -= zona
+        self.gente -= gente
 
     def handle_data(self, data):
-        if self.zonas > 0 and not self.ignorar:
+        if self.zonas > 0 and not self.ignorar and not self.gente:
             self.trozos.append(data)
 
 
@@ -108,7 +145,7 @@ def usuario_en_sesion(html: str) -> str | None:
 
 
 def analizar(html: str, url: str, cuenta: str = "") -> tuple[str, str] | None:
-    """(clase, detalle) si hay que parar; None si la pantalla es normal."""
+    """(clase, detalle) si algo no es normal; None si la pantalla es normal."""
     if "/login" in url.split("?")[0]:
         return "sesion_cerrada", f"TikTok ha llevado al bot a la página de inicio de sesión ({url})"
     if urlparse(url).path.startswith(RUTA_CENTRO_EMPRESAS):
@@ -151,7 +188,8 @@ def analizar(html: str, url: str, cuenta: str = "") -> tuple[str, str] | None:
 
 
 def revisar(nav, cuenta: str) -> None:
-    """Revisa la página actual del navegador del bot. Lanza AvisoTikTok (con captura) si hay que parar."""
+    """Revisa la página actual del navegador del bot. Lanza AvisoTikTok (con captura) si algo no es normal; el núcleo
+    decide si se para (captcha, verificación, sesión, cuenta de empresa) o solo se apunta (avisos: 1 dic)."""
     pagina = nav.pagina
     try:
         html = pagina.content()
@@ -165,7 +203,7 @@ def revisar(nav, cuenta: str) -> None:
     try:
         png, _ = nav.captura(f"vigia-{clase}")
         captura = str(png)
-    except Exception as e:  # noqa: BLE001 — sin captura el aviso se lanza igual: lo importante es parar y avisar
+    except Exception as e:  # noqa: BLE001 — sin captura el aviso se lanza igual: lo importante es que quede apuntado
         log.warning("No se pudo guardar la captura del aviso: %s", e)
         captura = None
     raise AvisoTikTok(clase, detalle, captura)

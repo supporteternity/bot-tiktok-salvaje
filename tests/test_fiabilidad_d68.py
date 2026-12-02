@@ -105,7 +105,9 @@ def test_con_internet_los_errores_cuentan_como_siempre(conn):
     f = Freno(conn, Red(hay=True))
     for i in range(freno.ERRORES_SEGUIDOS):
         r = f.error_tecnico("No aparece el botón «Mensaje»", None, AHORA + timedelta(seconds=i))
-    assert r is not None and r.modo == "frenado"
+    # 1 dic: cuentan, pero ya no pausan: el 5.º seguido solo trae un correo informativo y el bot sigue activo.
+    assert r is not None and r.modo == "activo" and r.alerta.tipo == "aviso"
+    assert modo(conn)["modo"] == "activo"
     assert len(eventos(conn, "error")) == freno.ERRORES_SEGUIDOS
 
 
@@ -403,3 +405,22 @@ def test_el_panel_lo_revisa_cada_minuto(conn, monkeypatch):
     monkeypatch.setattr(alertas, "revisar_cuelgues", lambda c, a: llamadas.append("cuelgues"))
     alertas.vigilar_una_vez(conn, AHORA)
     assert llamadas == ["fallos", "cuelgues"]
+
+
+def test_1dic_al_volver_internet_lee_ya_aunque_la_lectura_fallida_apuntara_su_turno(bu, conn):
+    """1 dic: una lectura que falla deja apuntado su turno (para no repetirla en bucle cerrado). Si falló por un corte
+    de red, al volver internet no espera otro intervalo entero: lee en la primera vuelta activa."""
+    correr_una = bu.vuelta(AHORA)  # primera lectura buena
+    assert correr_una > 0 and len(bu.detector.lecturas) == 1
+    t = AHORA + timedelta(minutes=15)
+    bu.internet.hay = False
+    bu.detector.aviso = RuntimeError("Page.goto: net::ERR_INTERNET_DISCONNECTED")
+    bu.vuelta(t)
+    assert modo(conn)["modo"] == "sin_internet"
+    t += timedelta(minutes=1)
+    bu.vuelta(t)  # sigue sin internet
+    bu.internet.hay, bu.detector.aviso = True, None
+    t += timedelta(minutes=1, seconds=1)
+    bu.vuelta(t)
+    assert modo(conn)["modo"] == "activo"
+    assert len(bu.detector.lecturas) == 2 and bu.detector.lecturas[-1] == t

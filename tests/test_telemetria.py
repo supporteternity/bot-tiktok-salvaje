@@ -127,6 +127,7 @@ def test_envia_eventos_del_bot_y_del_panel_con_su_clave(conn, conectada):
     panel = por_origen["panel"][-1]
     assert panel["tipo"] == "Guardar Ajustes" and panel["datos"]["usuario"] == "Dueño"
     assert por_origen["latido"][0]["datos"]["modo"] and "version" in por_origen["latido"][0]["datos"]
+    assert por_origen["latido"][0]["datos"]["pausa_privados"] is None  # 1 dic: ya no hay pausa de privados
     # La segunda vez no repite nada (y el latido espera 5 minutos).
     assert telemetria.enviar_si_toca(conn, AHORA + timedelta(minutes=1)) is None
     assert len(conectada.lotes()) == 1
@@ -257,7 +258,8 @@ def test_el_vigilante_del_panel_informa_al_servidor(conn, conectada):
 
 
 def test_la_pausa_de_privados_lleva_el_numero_de_aviso_en_datos(conn, conectada):
-    """El servidor central lee `datos.aviso` (alerta con el aviso 3 o más) sin depender del texto del detalle."""
+    """El servidor central lee `datos.aviso` (alerta con el aviso 3 o más) sin depender del texto del detalle.
+    1 dic: el bot ya no crea pausas de privados, pero las antiguas de la base de datos se siguen enviando igual."""
     with conn:
         conn.executemany("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('pausa_privados', ?, ?)", [
             ("Aviso 3: tampoco llegó el privado de prueba tras la pausa anterior. Pausa de 24 h", iso(AHORA)),

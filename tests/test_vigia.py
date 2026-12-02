@@ -142,6 +142,103 @@ def test_avisos_en_distintos_contenedores(contenedor):
     assert r is not None and r[0] == "demasiado_rapido"
 
 
+@pytest.mark.parametrize("contenedor", [
+    # Freno falso del 30 nov (cliente 1): envoltorios normales de TikTok que no son avisos.
+    '<div class="TUXTooltip-reference css-1r5snri-7937d88b--StyledTUXTooltip"><span>{}</span></div>',
+    '<div class="Tooltip__root"><span>{}</span></div>',
+    '<div class="TUXAlertBadgeDot-reference"><a>{}</a></div>',
+    '<div class="css-1yuh9ct-7937d88b--DivMessageStatus" aria-live="off">{}</div>',
+    # Texto de la gente dentro de una ventana o un tooltip.
+    '<div class="DivModalContainer"><div data-e2e="comment-level-1"><span>{}</span></div></div>',
+    '<div class="DivModalContainer"><div data-e2e="browse-video-desc">{}</div></div>',
+    '<div class="TUXTooltip-tooltip" role="tooltip"><p data-e2e="comment-text">{}</p></div>',
+])
+def test_texto_de_la_gente_en_envoltorios_de_tiktok_no_frena(contenedor):
+    pagina = con(contenedor.format("Hablas demasiado rápido, too fast, try again later 😂"))
+    assert vigia.analizar(pagina, "https://www.tiktok.com/tiktokstudio/comment", cuenta="cuentaprueba") is None
+
+
+@pytest.mark.parametrize("contenedor", [
+    '<div class="TUXToastProvider-topOutlet"><div class="TUXTopToast"><span>{}</span></div></div>',
+    '<div class="TUXToastProvider-center-outlet"><div>{}</div></div>',
+    '<section aria-live="assertive"><p>{}</p></section>',
+])
+def test_toasts_reales_de_tiktok_siguen_frenando(contenedor):
+    r = vigia.analizar(con(contenedor.format("Estás yendo demasiado rápido. Tómate un descanso.")),
+                       "https://www.tiktok.com/", cuenta="cuentaprueba")
+    assert r is not None and r[0] == "demasiado_rapido"
+
+
+# ---------------------------------------------------------------- revisión 1 dic: más falsos avisos
+# Desde el 1 dic un aviso ya no para el bot (se apunta y sigue), pero interrumpe lo que se estaba haciendo: las frases
+# y las zonas tienen que ser estrictas.
+
+
+@pytest.mark.parametrize("contenedor", [
+    # Tooltip REAL de las capturas (clases tal cual): ahí TikTok repite el texto recortado de un comentario o título.
+    '<div role="tooltip" class="TUXTooltip-tooltip TUXTooltip-tooltip--primary TUXTooltip-tooltip--small">{}</div>',
+    '<div class="TUXTooltip-tooltip"><div class="TUXTooltip-content">{}</div></div>',
+    # Comentarios de TikTok Studio (llevan data-tt, no data-e2e) dentro de una ventana.
+    '<div class="DivModalContainer"><span data-tt="components_MessageCell_TruncateText">'
+    '<span data-tt="components_TUXTextWithMention_TUXText">{}</span></span></div>',
+    '<div role="dialog" aria-label="Comentario"><div data-tt="components_CommentList_Container">{}</div></div>',
+    # Nombre, bio y vista previa de un chat (texto de la gente) dentro de una ventana o un banner.
+    '<div class="DivModalContainer"><h2 data-e2e="user-bio">{}</h2></div>',
+    '<div class="banner"><div data-e2e="dm-new-conversation-item"><p>{}</p></div></div>',
+    '<div class="popup"><p data-e2e="inbox-content">{}</p></div>',
+])
+def test_tooltips_y_texto_de_la_gente_no_son_avisos(contenedor):
+    pagina = con(contenedor.format("Hablas demasiado rápido, slow down, cuenta suspendida, too many requests 😂"))
+    assert vigia.analizar(pagina, "https://www.tiktok.com/tiktokstudio/comment", cuenta="cuentaprueba") is None
+
+
+def test_tooltip_con_un_comentario_largo_en_studio_real_no_da_aviso():
+    """Studio real (fixture) con el tooltip que sale al pasar el ratón por un comentario recortado."""
+    studio = html("studio_comentarios").replace(
+        "</body>", '<div role="tooltip" class="TUXTooltip-tooltip TUXTooltip-tooltip--primary">'
+                   'Me interesa pero vas demasiado rápido, too fast 😅</div></body>')
+    assert vigia.analizar(studio, "https://www.tiktok.com/tiktokstudio/comment", cuenta="cuentaprueba") is None
+
+
+@pytest.mark.parametrize("texto", [
+    # Error genérico de TikTok (texto REAL de la fixture perfil_sin_sesion): no es un aviso de ritmo.
+    "Algo salió mal. ¡Lo sentimos! Inténtalo de nuevo más tarde.",
+    "Couldn't load comments. Try again later.",
+    # Chat de quien tiene los privados cerrados (`chat_cerrado`): es la OTRA persona, no nuestra cuenta.
+    "No puedes enviar mensajes a esta cuenta",
+    "You can't send messages to this user",
+    # Palabras sueltas que salen en la interfaz normal.
+    "Modo restringido",
+    "Restricted Mode is on",
+    "Este video tiene restricción de edad",
+    "This video is age-restricted",
+    "Denunciar: infracción de propiedad intelectual",
+    "Report: violation of intellectual property",
+])
+def test_frases_genericas_no_son_avisos(texto):
+    for contenedor in ('<div class="TUXTopToast">{}</div>', '<div role="alert">{}</div>'):
+        pagina = con(contenedor.format(texto))
+        assert vigia.analizar(pagina, "https://www.tiktok.com/", cuenta="cuentaprueba") is None, (contenedor, texto)
+
+
+@pytest.mark.parametrize("texto, clase", [
+    ("Too many attempts. Try again later.", "demasiado_rapido"),
+    ("Demasiados intentos. Inténtalo de nuevo más tarde.", "demasiado_rapido"),
+    ("You're tapping too fast. Slow down.", "demasiado_rapido"),
+    ("Your account is temporarily restricted", "restringido"),
+    ("Tu cuenta está restringida temporalmente", "restringido"),
+    ("You're temporarily restricted from sending messages", "restringido"),
+    ("Due to multiple Community Guidelines violations, you’re temporarily prevented from sending messages",
+     "restringido"),
+    ("Your account was permanently banned", "restringido"),
+    ("Tu cuenta ha sido suspendida", "restringido"),
+    ("Has sido restringido por infracciones de las normas de la comunidad", "restringido"),
+])
+def test_avisos_reales_se_siguen_detectando(texto, clase):
+    r = vigia.analizar(con(f'<div class="TUXTopToast">{texto}</div>'), "https://www.tiktok.com/", cuenta="cuentaprueba")
+    assert r is not None and r[0] == clase
+
+
 def test_comentarios_en_el_panel_de_notificaciones_no_son_avisos():
     panel = con('<div role="dialog" aria-label="Notificaciones"><p>ana comentó: vas demasiado rápido</p></div>')
     assert vigia.analizar(panel, "https://www.tiktok.com/", cuenta="cuentaprueba") is None

@@ -36,7 +36,7 @@ ACCIONES: list[tuple[re.Pattern, str]] = [(re.compile(p), n) for p, n in (
     (r"^/reanudar$", "Reanudar el bot"),
     (r"^/apagar$", "Apagar el bot"),
     (r"^/encender$", "Encender el bot"),
-    (r"^/quitar-freno$", "Quitar el freno (soporte)"),
+    (r"^/quitar-freno$", "Quitar el freno (soporte)"),  # histórico: la ruta se quitó el 1 dic; quedan filas viejas
     (r"^/velocidad$", "Cambiar la velocidad o el máximo diario"),
     (r"^/cuenta/conectar$", "Conectar la cuenta de TikTok"),
     (r"^/cuenta/listo$", "Cuenta de TikTok: «Ya entré»"),

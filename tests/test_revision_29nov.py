@@ -85,11 +85,18 @@ def test_apagar_y_encender_no_se_salta_un_freno_de_tiktok(cliente, conn, monkeyp
 
 
 def test_falsa_alarma_no_deshace_un_aviso_real_si_lo_ultimo_fue_una_pausa_por_errores(conn):
+    """1 dic: ni un aviso ni los errores frenan ya; el freno y la pausa viejos se ponen a mano, como los dejaba una
+    versión anterior (5 errores seguidos → `pausa_errores` y modo `frenado` 30 min)."""
     f = Freno(conn)
-    f.aviso("demasiado_rapido", "aviso real", None, AHORA - timedelta(days=2))
+    hace = iso(AHORA - timedelta(days=2))
+    with conn:
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('aviso_tiktok', 'aviso real', ?)", (hace,))
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('freno', 'x · nivel previo 2', ?)", (hace,))
     f.reanudar_manual(AHORA - timedelta(days=2))
-    for i in range(5):
-        f.error_tecnico(f"fallo {i}", None, AHORA)
+    with conn:
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('pausa_errores', 'fallo 4', ?)", (iso(AHORA),))
+        conn.execute("UPDATE estado_bot SET modo = 'frenado', frenado_hasta = ? WHERE id = 1",
+                     (iso(AHORA + timedelta(minutes=30)),))
     assert modo(conn) == "frenado"
     assert f.quitar_falsa_alarma(AHORA) is False
     assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'aviso_tiktok'").fetchone()[0] == 1

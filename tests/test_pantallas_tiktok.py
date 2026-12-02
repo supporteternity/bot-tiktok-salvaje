@@ -697,6 +697,18 @@ def test_avisos_que_pueden_ser_de_nuestra_cuenta_no_cuentan_como_cerrado(texto):
     assert chat.clasificar_aviso(texto) == "desconocido"
 
 
+@pytest.mark.parametrize("texto, clase", [
+    # Revisión 1 dic: «temporalmente» a secas también sale cuando es la OTRA cuenta la que no está disponible.
+    ("Esta cuenta no está disponible temporalmente", "desconocido"),
+    ("Se te ha impedido temporalmente enviar mensajes por infringir las normas", "restringido"),
+    ("Temporalmente no puedes enviar mensajes", "restringido"),
+    ("Due to multiple Community Guideline violations, you’re temporarily prevented from sending messages", "restringido"),
+])
+def test_aviso_temporal_solo_es_restringido_si_habla_de_nuestra_cuenta(texto, clase):
+    from bot.pantallas import chat
+    assert chat.clasificar_aviso(texto) == clase
+
+
 def test_solicitud_que_no_se_puede_aceptar_no_corta_la_bandeja(tt, falso):
     falso.solicitudes = {"ana": "Hola, quiero info"}
     falso.texto_aceptar = "Akzeptieren"  # el bot no lo reconoce: no pulsa nada, pero lee el chat

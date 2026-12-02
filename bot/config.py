@@ -30,14 +30,14 @@ MODOS_PUBLICA = ("solo_cerrados", "todos", "solo_publicas")
 
 DEFAULTS: dict[str, Any] = {
     "cuenta": "",  # cuenta propia (sin @); sus comentarios se saltan
-    "nivel_ritmo": 3,  # D31: empieza en «cada ~2,5 min»; el cliente la cambia en el panel
+    "nivel_ritmo": 4,  # 1 dic: «cada ~1,5 min» (300+ personas al día); el cliente la cambia en el panel
     "intervalo_variacion": 0.5,  # ±50 %
     "pausa_min_seg": 20,
-    "descanso_cada": [12, 20],  # acciones
-    "descanso_duracion_min": [10, 30],
-    "descanso_diario_horas": 4,
-    "descanso_diario_inicio": ["02:00", "04:00"],  # hora de Utah, al azar en el rango
-    "tope_dm_dia": 100,  # máximo de mensajes privados al día (ver ritmo.TOPES_DM_DIA)
+    "descanso_cada": [50, 50],  # 1 dic: PERSONAS atendidas entre descansos cortos (ver ritmo.TIPOS_PERSONA)
+    "descanso_duracion_min": [10, 10],  # 1 dic: descanso corto fijo de 10 min
+    "descanso_diario_horas": 5,  # 1 dic: 5 h seguidas de noche
+    "descanso_diario_inicio": ["01:00", "02:00"],  # hora de Utah, al azar en el rango (acaba hacia las 6–7 a. m.)
+    "tope_dm_dia": 300,  # máximo de mensajes privados al día (ver ritmo.TOPES_DM_DIA)
     "tope_dm_seguidores_dia": 100,  # mensajes extra al día a quien sigue la cuenta (0 = apagado)
     "tope_dm_hora": 0.75,  # fracción del presupuesto por hora
     "tope_resp_hora": 0.75,
@@ -64,6 +64,7 @@ DEFAULTS: dict[str, Any] = {
     "emails_alerta": [],
     "niveles_altos_aceptados": False,
     "modo_prueba": True,
+    "ritmo_1dic": True,  # marca: la instalación ya tiene el ritmo del 1 dic (ver `_ritmo_1dic`)
     # A4 (29 nov): informar al servidor central de soporte. Solo hace algo si la instalación está conectada (código de
     # alta en Administración › Salud). Interruptor solo para soporte.
     "telemetria": True,
@@ -85,6 +86,9 @@ DEFAULTS: dict[str, Any] = {
     "leer_bandeja": True,  # D37
     "bandeja_cada_min": [4, 8],
     "max_respuestas_auto": 3,  # respuestas automáticas por persona sin número; después, a una persona
+    # 1 dic (decisión del usuario): intentos del privado a quien comentó antes de contestarle en público «mándame
+    # mensaje» (el texto de privados cerrados). 3 por defecto, 5 como máximo.
+    "intentos_dm_antes_de_publica": 3,
     "palabras_humano": ["precio", "cuanto cuesta", "cuánto cuesta", "costo", "cuesta", "pagar", "pago", "tarjeta",
                         "reembolso", "devolucion", "devolución", "estafa", "fraude", "queja", "mentira", "no sirve",
                         "garantia", "garantía", "cuanto dura", "cuánto dura", "certificado", "horario", "requisitos"],
@@ -210,6 +214,7 @@ RANGOS: dict[str, tuple[int, int]] = {
     "caducidad_dias": (0, 3650),          # 0 = sin límite; como mucho 10 años
     "recordatorio_cada_dias": (0, 365),   # 0 = nunca
     "max_respuestas_auto": (0, 50),
+    "intentos_dm_antes_de_publica": (1, 5),  # 1 dic (decisión del usuario)
     "seguimiento_espera_h": (0, 720),     # como mucho 30 días
 }
 
@@ -237,6 +242,7 @@ def inicializar(conn: sqlite3.Connection, carpeta: Path) -> None:
     iniciales["inicio_desde"] = _ahora()
     iniciales.update(leer_toml(carpeta / "config.toml"))
     ahora = _ahora()
+    _ritmo_1dic(conn, ahora)
     with conn:
         conn.executemany(
             "INSERT OR IGNORE INTO config (clave, valor, actualizado_en) VALUES (?, ?, ?)",
@@ -245,6 +251,34 @@ def inicializar(conn: sqlite3.Connection, carpeta: Path) -> None:
         # D29: el tope antiguo (12) cortaba la lectura rápida. Solo se cambia si sigue con el valor antiguo.
         conn.execute("UPDATE config SET valor = '18', actualizado_en = ? WHERE clave = 'tope_lecturas_hora' "
                      "AND valor = '12'", (ahora,))
+
+
+# 1 dic (decisión del usuario, riesgo aceptado por el cliente): una instalación que ya existía pasa UNA vez al ritmo
+# nuevo: 300+ personas al día, descanso nocturno de 5 h, 10 min cada 50 personas. No baja lo que el cliente ya tenga
+# más alto (velocidad o máximo de privados).
+RITMO_1DIC = {"descanso_cada": [50, 50], "descanso_duracion_min": [10, 10], "descanso_diario_horas": 5,
+              "descanso_diario_inicio": ["01:00", "02:00"]}
+
+
+def _ritmo_1dic(conn: sqlite3.Connection, ahora: str) -> None:
+    hay_config = conn.execute("SELECT 1 FROM config LIMIT 1").fetchone() is not None
+    marcada = conn.execute("SELECT 1 FROM config WHERE clave = 'ritmo_1dic'").fetchone() is not None
+    if not hay_config or marcada:
+        return  # instalación nueva (recibe los valores por defecto) o ya migrada
+    actuales = {f[0]: json.loads(f[1]) for f in conn.execute("SELECT clave, valor FROM config")}
+    nuevos = dict(RITMO_1DIC)
+    nuevos["nivel_ritmo"] = max(int(actuales.get("nivel_ritmo", 0)), 4)
+    nuevos["tope_dm_dia"] = max(int(actuales.get("tope_dm_dia", 0)), 300)
+    nuevos["ritmo_1dic"] = True
+    with conn:
+        conn.executemany("INSERT OR REPLACE INTO config (clave, valor, actualizado_en) VALUES (?, ?, ?)",
+                         [(c, json.dumps(v, ensure_ascii=False), ahora) for c, v in nuevos.items()])
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'estado_bot'").fetchone():
+            conn.execute("UPDATE estado_bot SET nivel_ritmo = ? WHERE id = 1", (nuevos["nivel_ritmo"],))
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'eventos'").fetchone():
+            conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('cambio_nivel', ?, ?)",
+                         (f"Nivel {nuevos['nivel_ritmo']}: 1 dic, ritmo nuevo (máximo {nuevos['tope_dm_dia']} privados "
+                          "al día, descanso nocturno de 5 h, 10 min cada 50 personas)", ahora))
 
 
 def leer(conn: sqlite3.Connection, clave: str) -> Any:

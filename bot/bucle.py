@@ -2,7 +2,9 @@
 
 Cada `vuelta(ahora)`:
 1. Latido (para que el panel sepa que el bot vive).
-2. Si está frenado / necesita a una persona → nada en TikTok (pestaña en blanco) hasta que toque.
+2. Si necesita a una persona (captcha, verificación, sesión cerrada) o no hay internet → nada en TikTok (pestaña en
+   blanco) hasta que toque. 1 dic: nada más lo para (ni avisos de TikTok, ni cuenta de empresa, ni errores; ver
+   freno.py). Una lectura que falla deja apuntado su turno del ritmo: no se repite en bucle cerrado.
 3. Si el panel pidió pausa → pausado.
 4. Si toca descanso → descansando; en el descanso diario, autoprueba de pantallas una vez al día.
 5. Lectura de comentarios si el ritmo deja.
@@ -63,7 +65,7 @@ def ultimo_a_mano(conn: sqlite3.Connection) -> int:
 def dormir(conn: sqlite3.Connection, segundos: float, esperar=None) -> None:
     """Duerme hasta `segundos`, pero se despierta en cuanto alguien pulsa «Enviar mensaje privado ahora» en el
     Registro (sin esto, el clic podía tardar hasta un minuto en notarse). Solo un clic NUEVO lo despierta: si el bot
-    está en pausa o frenado, el pendiente espera sin que el bot dé vueltas sin parar."""
+    está en pausa o parado, el pendiente espera sin que el bot dé vueltas sin parar."""
     esperar = esperar or reloj.sleep
     antes = ultimo_a_mano(conn)
     restante = segundos
@@ -93,7 +95,7 @@ def esperar_encendido(conn: sqlite3.Connection, dormir=None) -> None:
         with conn:
             conn.execute("UPDATE estado_bot SET ultimo_latido = ? WHERE id = 1", (iso(datetime.now(UTC)),))
             conn.execute(f"UPDATE estado_bot SET modo = 'apagado', mensaje = 'Apagado desde el panel' WHERE id = 1 "
-                         f"AND modo NOT IN {MODOS_PARADO}")  # un freno o una parada se conservan
+                         f"AND modo NOT IN {MODOS_PARADO}")  # una parada (captcha, sesión, sin internet) se conserva
         dormir(ESPERA_APAGADO)
 
 
@@ -139,6 +141,8 @@ class Bucle:
         try:
             return self._vuelta(ahora)
         except AvisoTikTok as aviso:
+            # 1 dic: casi siempre el bot sigue («activo»). Lo que se cortó ya dejó su turno del ritmo apuntado (lectura,
+            # bandeja, fijado, autoprueba), así que la vuelta siguiente no lo repite al momento.
             r = self.freno.aviso(aviso.clase, aviso.detalle, aviso.captura, ahora)
             self._alerta(r.alerta, ahora)
             return ESPERA_TRABAJO
@@ -163,6 +167,10 @@ class Bucle:
                 self.freno.reanudar_manual(ahora)
                 estado = self.freno.estado(ahora)
         if estado.modo in PARADOS:
+            if estado.modo == "sin_internet":
+                # 1 dic: la lectura que falló por el corte dejó su turno apuntado; al volver internet se lee ya
+                # (se recalcula desde la última lectura buena), no tras otro intervalo entero.
+                self.ritmo.proxima_lectura = None
             if estado.modo == "sesion_cerrada":
                 self._sesion_ok = False
                 self._venia_de_cerrada = True
@@ -208,7 +216,13 @@ class Bucle:
 
         if self.ritmo.puede("lectura", ahora).ok:
             inicio = reloj.monotonic()
-            nuevos = self.detector.leer(ahora)
+            try:
+                nuevos = self.detector.leer(ahora)
+            except Exception:
+                # 1 dic: ni un aviso ni un error paran ya al bot; la próxima lectura espera su turno normal (si no, se
+                # repetiría en cada vuelta, con su aviso o su error cada vez). El error lo cuenta el freno (vuelta()).
+                self.ritmo.hecho("lectura", ahora)
+                raise
             with self.conn:
                 self.conn.execute("INSERT INTO acciones (tipo, resultado, hecho_en, duracion_ms) VALUES ('lectura', 'ok', ?, ?)",
                                   (iso(ahora), _ms_desde(inicio)))
@@ -265,6 +279,9 @@ class Bucle:
                 self.freno.lectura_ok()
                 if hechos:
                     log.info("Lectura de %s: %s", que, hechos)
+            except AvisoTikTok:
+                self.ritmo.hecho(tipo, ahora)  # 1 dic: como con la lectura de comentarios, espera su turno normal
+                raise
             except ErrorPantalla as e:  # no frena al bot: lo demás sigue funcionando
                 resultado = "error"
                 if self.freno.sin_internet(f"lectura de {que}: {e.detalle}", ahora):  # D68: no es que TikTok cambiara
@@ -279,6 +296,9 @@ class Bucle:
                     f"El bot sigue respondiendo comentarios, pero no pudo leer {que} de TikTok. Puede que TikTok haya "
                     "cambiado su página.\n\nQué tienes que hacer: avisa a soporte y reenvíales este correo."
                     f"{redaccion.tecnico(e.detalle)}", e.captura), ahora)
+            except Exception:
+                self.ritmo.hecho(tipo, ahora)  # 1 dic: un fallo inesperado tampoco se repite en cada vuelta (lo cuenta
+                raise  # el freno, en vuelta())
             with self.conn:
                 self.conn.execute("INSERT INTO acciones (tipo, resultado, hecho_en, duracion_ms) VALUES (?, ?, ?, ?)",
                                   (tipo, resultado, iso(ahora), _ms_desde(inicio)))
@@ -323,10 +343,12 @@ class Bucle:
         try:
             resultado = self.pantallas.publicar_fijado(reel["id"], texto, simulado=cfg["modo_prueba"])
         except AvisoTikTok as aviso:
-            # Tras pulsar, pudo quedar publicado: no se vuelve a publicar. Antes de pulsar, se reintenta.
+            # Tras pulsar, pudo quedar publicado: no se vuelve a publicar. Antes de pulsar, se reintenta, pero en su
+            # turno normal del ritmo (1 dic: el aviso ya no para al bot y, sin esto, se repetiría al momento).
             with self.conn:
                 self.conn.execute("UPDATE reels SET fijado_estado = ? WHERE id = ?",
                                   ("error" if getattr(aviso, "tras_enviar", False) else "pendiente", reel["id"]))
+            self.ritmo.hecho("fijar", ahora)
             raise
         except Exception as e:  # noqa: BLE001
             resultado = "error"
@@ -372,7 +394,13 @@ class Bucle:
             log.warning("No se pudieron borrar los registros viejos: %s", e)
         try:
             ok, detalle = self.pantallas.autoprueba()
-        except AvisoTikTok:
+        except AvisoTikTok as aviso:
+            # 1 dic: el aviso ya no para al bot. Se apunta la autoprueba de hoy (si no, se repetiría en cada vuelta del
+            # descanso, con su aviso cada vez) y el aviso sigue al freno, que lo registra.
+            with self.conn:
+                self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('autoprueba', ?, ?)",
+                                  (f"FALLO: aviso de TikTok ({aviso.clase})", iso(ahora)))
+            self.pantallas.en_blanco()
             raise
         except Exception as e:  # noqa: BLE001
             ok, detalle = False, f"{type(e).__name__}: {e}"
@@ -432,6 +460,7 @@ class Bucle:
         with self.conn:
             self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('arranque', 'bot arrancado', ?)",
                               (iso(datetime.now(UTC)),))
+        self.freno.quitar_frenos_viejos(datetime.now(UTC))  # 1 dic: un freno o parada por avisos de antes, fuera
         with Despierto():
             while True:
                 espera = self.vuelta(datetime.now(UTC))

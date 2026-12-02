@@ -38,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
                        help="Además renombra la carpeta de datos (no la borra): una instalación nueva empieza vacía")
     p_act = sub.add_parser("actualizar", help="Pasa a usar ESTA carpeta (versión nueva): copia la base, migra y rearranca")
     p_act.add_argument("--restaurar", metavar="COPIA", help="Vuelve atrás: restaura esa copia de bot.db y usa esta carpeta")
-    sub.add_parser("clave-soporte", help="Crea o cambia la clave de soporte (la pide «Quitar el freno» en el panel)")
+    sub.add_parser("clave-soporte", help="Crea o cambia la clave de soporte (la pide Administración en el panel)")
     args = parser.parse_args(argv)
 
     if args.orden == "clave-soporte":
@@ -144,7 +144,7 @@ def _al_cerrar_la_consola(accion, kernel32=None) -> None:
 
 
 def crear_clave_soporte() -> int:
-    """Solo soporte (27 nov): el correo ya no crea esta clave; la pide «Quitar el freno». Se guarda solo su resumen."""
+    """Solo soporte (27 nov): el correo ya no crea esta clave; la pide Administración en el panel. Se guarda solo su resumen."""
     import getpass
 
     from bot import config

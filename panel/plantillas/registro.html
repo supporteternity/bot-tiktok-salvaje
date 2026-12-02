@@ -13,13 +13,15 @@
     <p>Los últimos comentarios que ha visto el bot y qué hizo con cada uno (máximo 500).</p>
     {% endif %}
   </div>
-  <a class="boton boton-secundario" href="/registro.csv{% if filtro %}?estado={{ filtro }}{% endif %}">{{ c.icono('descargar') }}<span>Exportar CSV</span></a>
+  <div class="acciones-encabezado">
+    <a class="boton boton-secundario" href="/registro.csv{% if filtro %}?estado={{ filtro }}{% endif %}">{{ c.icono('descargar') }}<span>Exportar CSV</span></a>
+    <a class="boton boton-secundario" href="/actividad.csv" title="Todo lo que hizo el bot en los últimos 7 días. Si algo va mal, descárgalo y envíaselo a soporte.">{{ c.icono('descargar') }}<span>Descargar actividad (para soporte)</span></a>
+  </div>
 </div>
 
 {% if pedido %}
 <p class="aviso aviso-ambar" role="status">{{ c.icono('info') }}<span><strong>Mensaje privado a @{{ pedido }} en camino.</strong>
-  {% if espera_bot %}{{ espera_bot }}{% else %}El bot lo envía en unos segundos; esta página se actualiza sola.{% endif %}
-  {% if en_pausa %} Ojo: TikTok no está dejando pasar los mensajes privados de la cuenta ahora mismo, así que puede que este tampoco llegue.{% endif %}</span></p>
+  {% if espera_bot %}{{ espera_bot }}{% else %}El bot lo envía en unos segundos; esta página se actualiza sola.{% endif %}</span></p>
 {% endif %}
 {% if publica %}
 <p class="aviso aviso-ambar" role="status">{{ c.icono('info') }}<span><strong>Comentario público a @{{ publica }} en camino.</strong>

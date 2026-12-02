@@ -9,7 +9,7 @@ recupera en el repaso por reel (C2).
 
 POR CALIBRAR: URL de la página, ruta de su API, formato del JSON y orden de la lista. Sin sesión de
 TikTok no se ha podido ver. No hay plan B por HTML hasta ver la página: si no llegan datos, error con
-captura (si se repite, el freno para el bot y avisa).
+captura (es un error técnico: el bot hace una pausa corta y lo vuelve a intentar; 1 dic).
 """
 
 from __future__ import annotations

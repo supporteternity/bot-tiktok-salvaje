@@ -5,7 +5,9 @@ Pestañas:
            (`eventos`), con su nivel (info, aviso, error, crítico).
 - errores: errores y fallos agrupados (los de `eventos` y los de los logs del bot), con cuántas veces, la primera y
            la última, y el final de los archivos de errores del sistema.
-- tiktok:  avisos de TikTok: frenos, captchas, verificaciones, rechazos, privados que no llegan y pausas de privados.
+- tiktok:  avisos de TikTok: captchas, verificaciones, sesión, rechazos, privados que no llegan y avisos con los que el
+           bot siguió trabajando (1 dic: un aviso de TikTok ya no frena el bot). Los frenos y pausas de privados
+           antiguos de la base de datos se siguen viendo como históricos.
 - salud:   estado del bot, latido, cola, versión, sistema, disco y tamaños.
 - accesos: usuarios, entradas al panel, contraseñas incorrectas e intentos sin permiso.
 """
@@ -23,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import bot
-from bot import config, db, reglas
+from bot import config, db
 from bot.ritmo import _fecha, iso
 
 PESTANAS = {"linea": "Línea de tiempo", "errores": "Errores y fallos", "tiktok": "Avisos de TikTok",
@@ -38,24 +40,29 @@ LINEAS_ERRORES = 60
 EVENTOS: dict[str, tuple[str, str]] = {
     "captcha": ("TikTok pidió un captcha o verificación", "critico"),
     "sesion_cerrada": ("TikTok cerró la sesión", "critico"),
-    "cuenta_empresa": ("Cuenta de empresa: TikTok no deja escribir privados", "critico"),
-    "aviso_chat": ("Aviso desconocido de TikTok en el chat", "critico"),
-    "aviso_desconocido": ("Ventana de TikTok que el bot no conoce", "critico"),
-    "aviso_tiktok": ("Aviso de TikTok (demasiado rápido, restringido…)", "critico"),
+    # 1 dic (decisión del usuario): ya no para el bot; a esa persona se le responde en público.
+    "cuenta_empresa": ("Cuenta de empresa: TikTok no dejó abrir un chat (se respondió en público)", "aviso"),
+    # 1 dic (decisión del usuario): un aviso de TikTok ya no frena ni para el bot; solo se apunta. Es información
+    # para soporte, no un error (no cuenta en «errores graves»).
+    "aviso_chat": ("Aviso de TikTok debajo de un privado", "aviso"),
+    "aviso_desconocido": ("Ventana de TikTok que el bot no conoce", "aviso"),
+    "aviso_tiktok": ("TikTok mostró un aviso; el bot siguió trabajando", "aviso"),
     "alerta_pendiente": ("Alerta urgente sin enviar (se reintenta)", "critico"),
     "error": ("Error del bot", "error"),
-    "pausa_errores": ("Pausa de 30 min por errores seguidos", "error"),
+    "pausa_errores": ("Pausa de 30 min por errores seguidos (antigua)", "aviso"),  # 1 dic: el bot ya no la hace
+    "errores_seguidos": ("Varios errores seguidos: el bot siguió intentándolo", "aviso"),  # 1 dic
     "alerta_fallida": ("No salió un correo de aviso", "error"),
     "reinicio_cuelgue": ("El bot se trabó y se reinició solo", "error"),
     "bot_reactivado": ("El bot estaba parado y el panel lo volvió a arrancar", "aviso"),
-    "freno": ("Freno por aviso de TikTok", "aviso"),
-    "pausa_privados": ("Pausa de mensajes privados", "aviso"),
+    # Históricos (antes del 1 dic): instalaciones viejas pueden tenerlos en `eventos`; el bot ya no los crea.
+    "freno": ("Freno por aviso de TikTok (antiguo)", "aviso"),
+    "pausa_privados": ("Pausa de mensajes privados (antigua)", "aviso"),
     "privado_rechazado": ("TikTok rechazó un privado (7195)", "aviso"),
     "privado_no_llego": ("Un privado no llegó", "aviso"),
     "chat_sin_confirmar": ("No se pudo confirmar el chat: se le invitó en público", "aviso"),
     "sin_internet": ("Sin internet", "aviso"),
     "falta_texto": ("Falta un texto", "aviso"),
-    "pausa_privados_fin": ("Los privados vuelven a llegar", "info"),
+    "pausa_privados_fin": ("Los privados vuelven a llegar (antiguo)", "info"),
     "internet_vuelve": ("Vuelve internet", "info"),
     "reanudar": ("Reanudado", "info"),
     "arranque": ("El bot arrancó", "info"),
@@ -254,13 +261,11 @@ def salud(conn: sqlite3.Connection, ahora: datetime) -> dict:
     latido = estado.get("ultimo_latido")
     segundos = (ahora - _fecha(latido)).total_seconds() if latido else None
     dia = iso(ahora - timedelta(hours=24))
-    pausa = reglas.pausa_privados(conn, ahora)
     return {
         "modo": estado.get("modo", "—"), "mensaje": estado.get("mensaje") or "",
         "frenado_hasta": estado.get("frenado_hasta"), "nivel_ritmo": estado.get("nivel_ritmo"),
         "latido": latido, "sin_latido": segundos is None or segundos > 10 * 60,
         "latido_hace": "—" if segundos is None else (f"{int(segundos)} s" if segundos < 120 else f"{int(segundos // 60)} min"),
-        "pausa_privados": pausa,
         "cola": conn.execute("SELECT COUNT(*) FROM comentarios WHERE estado IN ('en_cola', 'dm_enviando', 'error')").fetchone()[0],
         "acciones_24h": conn.execute("SELECT COUNT(*) FROM acciones WHERE hecho_en >= ?", (dia,)).fetchone()[0],
         "dm_24h": conn.execute("SELECT COUNT(*) FROM acciones WHERE tipo = 'dm' AND resultado = 'ok' AND hecho_en >= ?",

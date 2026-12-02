@@ -4,7 +4,7 @@ Este programa funciona en tu computadora y usa tu cuenta de TikTok desde Google 
 
 - le envía **un mensaje privado** con tu enlace y le responde **en público** («Revisa tus msj bro 🔥»). **Una sola vez por persona**, aunque comente varias veces o en varios reels: quien ya recibió el enlace nunca lo recibe otra vez (si vuelve a comentar, solo el recordatorio público). Solo se vuelve a intentar el privado con quien nunca lo recibió (TikTok no lo dejó pasar) y comenta en otro reel;
 - si esa persona tiene los mensajes cerrados, o TikTok no deja que le llegue el mensaje (pasa con algunas cuentas nuevas o con los mensajes limitados), le responde en público con otro texto («Tírame msj bro 🔥»); cuando la persona escribe, el bot le manda el enlace en esa conversación;
-- si TikTok no deja pasar **10 mensajes privados seguidos** (o rechaza uno «para proteger nuestra comunidad», también una bienvenida), el bot deja de intentarlos y **espera 1 h**; si salta otro aviso, **espera 4 h**, y si salta otro, **24 h**. Mientras tanto contesta en público invitando a escribir. Cuando un privado vuelve a llegar (de un comentario, a mano o una bienvenida), todo sigue normal y la próxima espera vuelve a ser de 1 h. Todos los avisos quedan registrados en **Administración**;
+- si el mensaje privado no sale (TikTok lo rechaza «para proteger nuestra comunidad», no deja abrir el chat, o falla la página), el bot lo vuelve a intentar más tarde, **hasta 3 veces** (lo puedes subir hasta 5 en *Ajustes*). Si sigue sin salir, le contesta a esa persona **en público pidiéndole que te escriba** y **sigue con la siguiente**: no deja de intentar los privados. Cada privado que no llega queda registrado en **Administración**;
 - si ya tenía la info y vuelve a comentar, le recuerda en público que revise sus mensajes (como mucho una vez al día);
 - **lee tus mensajes privados**: si la persona deja su número, le contesta «Ya tenemos tu número…» y **te lo pasa** (correo al momento, página **Leads** y, si quieres, tu GoHighLevel); si pregunta o duda, le pide el número; si pregunta precios o se queja, **no le contesta y te avisa** para que le escriba alguien del equipo;
 - cuando tu equipo marca en **Leads** «Ya hablé con la persona», le escribe «Que rollo bro, ¿cómo te fue?»;
@@ -12,7 +12,20 @@ Este programa funciona en tu computadora y usa tu cuenta de TikTok desde Google 
 
 Los textos de tu instructivo ya vienen cargados; los puedes cambiar en **Textos**.
 
-Trabaja a ritmo de persona: hace pausas, descansa y nunca hace dos cosas a la vez. Si TikTok muestra un aviso, un captcha, una ventana que el bot no conoce o pide verificar la cuenta, **el bot se para y te avisa por email**.
+Trabaja a ritmo de persona: hace pausas, descansa y nunca hace dos cosas a la vez.
+
+**El bot trabaja 24 horas al día, 7 días a la semana, exactamente al ritmo que eliges en *Inicio*** (ver *Velocidad de respuesta*), con sus descansos. **No se frena por nada más:**
+
+- **Si TikTok muestra un aviso** (por ejemplo, «vas demasiado rápido», «tu cuenta está restringida» o una ventana que el bot no conoce): lo deja apuntado con una captura, te manda un correo informativo (como mucho uno cada 6 horas) y **sigue trabajando** a su ritmo normal.
+- **Si algo falla** (una página que no carga, un botón que no aparece…): el bot **sigue** con lo siguiente y vuelve a intentar esa acción más tarde. Si los fallos se repiten, te llega un correo informativo (como mucho uno cada 6 horas).
+- **Cuenta de empresa:** si TikTok no deja abrir el chat de una persona, se le contesta en público y el bot sigue.
+
+**Solo se para en dos casos:**
+
+- **Necesita a una persona:** TikTok pide un captcha, pide verificar la cuenta o cierra la sesión. El bot no lo resuelve solo: se para y te avisa por correo con los pasos.
+- **No hay internet:** espera sin tocar TikTok, mira cada minuto y sigue solo en cuanto vuelve.
+
+> **Riesgo (aceptado al contratar el bot).** Escribir mensajes de forma automática va contra las normas de TikTok. Lo habitual cuando TikTok lo detecta es una sanción de **24 a 48 horas sin poder enviar mensajes** (a veces más, o más fuerte si se repite). El bot no se frena con los avisos: **si TikTok sanciona la cuenta, el bot seguirá intentándolo** mientras dure la sanción, y esos intentos pueden alargarla. Si te llega el correo de un aviso de TikTok o ves en *Registro* que los privados no llegan, puedes **pausar el bot desde Inicio** el tiempo que quieras y avisar a soporte.
 
 **¿Y si subes varios reels el mismo día?** No hay que hacer nada. El bot lee los comentarios de **todos tus reels juntos** (la lista de comentarios de TikTok Studio): cada 3–5 minutos cuando hay movimiento (un reel publicado hace menos de 3 horas o comentarios en la última media hora) y cada 6–12 minutos cuando está tranquilo, así que un reel nuevo entra solo en cuanto alguien comenta. Todos los comentarios van a **una sola fila**. Se atiende **por orden de llegada**: quien comentó antes recibe antes su mensaje, sea del video que sea. En *Ajustes* puedes cambiarlo a «video más reciente primero» (dentro de cada video, los comentarios con más «me gusta», como dice tu instructivo), pero así los comentarios de videos antiguos pueden esperar mucho. Quien comenta en varios reels recibe **un solo mensaje**. Además, cada 12 horas el bot repasa toda la lista de comentarios por si se le escapó alguno. El enlace del mensaje lleva el número del reel, así que en tu landing ves qué reel trae a cada persona. Más reels no hacen que el bot vaya más rápido: el ritmo lo marca la **velocidad de respuesta** que eliges en *Inicio*. Si llegan muchos comentarios, la cola crece y en *Inicio* ves cuánto tardará en vaciarse.
 
@@ -66,7 +79,7 @@ El bot usa su **propio Chrome**, separado del tuyo. Tu Chrome personal no se toc
 3. Cuando veas tu cuenta dentro, vuelve al panel y pulsa **«Ya entré»**.
 4. En un minuto, el panel muestra **«Conectada: @tucuenta»**. No hay que escribir la cuenta en ningún sitio: el bot la toma de la sesión.
 
-**Cuentas de empresa:** funcionan igual. El bot se da cuenta solo de que la cuenta es de empresa y abre los mensajes por la vía para empresas. No tienes que hacer nada: en **Administración** queda apuntado «Cuenta de empresa detectada: el bot usa la vía de empresa».
+**Cuentas de empresa:** funcionan igual. El bot se da cuenta solo de que la cuenta es de empresa y abre los mensajes por la vía para empresas. No tienes que hacer nada: en **Administración** queda apuntado «Cuenta de empresa detectada: el bot usa la vía de empresa». Si alguna vez TikTok no deja abrir el chat de una persona, el bot le contesta en público y sigue con las demás (no se para).
 
 Mientras no conectes la cuenta, el panel dice **«Falta conectar tu cuenta de TikTok»** y el bot no hace nada. En la misma página puedes **volver a iniciar sesión** (si TikTok la cierra) o **desconectar** la cuenta para poner otra. También sigue estando el acceso «Iniciar sesión del bot» en el Escritorio, que hace lo mismo desde una ventana de Terminal. Al terminar, pulsa Enter en esa ventana; si la cierras sin más, el bot vuelve a arrancar igual (y si no, el panel lo arranca en un par de minutos).
 
@@ -77,7 +90,9 @@ Mientras no conectes la cuenta, el panel dice **«Falta conectar tu cuenta de Ti
 - Si quieres ver qué hace, haz clic en ese Chrome del Dock o de la barra de tareas. Mirar no le molesta; solo no escribas ni hagas clic dentro de la página.
 - Puedes volver a minimizarla cuando quieras. **No la cierres**: si se cierra, el bot se vuelve a abrir solo en un minuto, pero pierde lo que estaba haciendo en ese momento.
 - Si el bot se queda **trabado** (abierto, pero 10 minutos sin avanzar), se cierra y se vuelve a abrir solo, con su Chrome. No se repite ningún mensaje: si estaba a mitad de uno, al volver mira en el chat si salió.
-- La pantalla se puede apagar. Lo que no puede es **dormirse la computadora**. En una laptop, **no cierres la tapa** (salvo que tenga un monitor conectado).
+- La pantalla se puede apagar. Lo que no puede es **dormirse la computadora**:
+  - **Mac:** déjalo **enchufado y con la tapa abierta**. El bot impide que el Mac se duerma solo, pero si cierras la tapa el Mac se duerme igual (salvo que tenga un monitor, teclado y ratón conectados).
+  - **Windows:** con el **inicio de sesión automático** activado (ver sección 2), para que después de un reinicio o una actualización el bot arranque solo.
 
 ## 4. El panel
 
@@ -89,14 +104,21 @@ Abre **«Panel del bot»** (o ve a `http://127.0.0.1:8765` en tu navegador) y en
 
 ![Inicio del panel](docs/capturas/panel-inicio.png)
 
-- **Estado:** *Trabajando*, *Descansando*, *En pausa*, *Frenado por TikTok* (con la hora a la que sigue), *Sin internet* (la computadora perdió la conexión: el bot no toca TikTok, mira cada minuto y sigue solo cuando vuelve; no cuenta como fallo del bot), *Necesita a una persona*, *Sesión de TikTok cerrada* o *El bot no responde* (lleva más de 10 minutos sin dar señal de vida: la computadora está dormida o apagada, o el bot se cerró). Cada estado tiene su color y su icono, y debajo dice **qué tienes que hacer tú** (casi siempre, nada). La página se actualiza sola cada 20 segundos.
+- **Estado:** *Trabajando*, *Descansando* (sus pausas normales, con la hora a la que sigue), *En pausa* (la pusiste tú), *Sin internet* (la computadora perdió la conexión: el bot no toca TikTok, mira cada minuto y sigue solo cuando vuelve; no cuenta como fallo del bot), *Necesita a una persona*, *Sesión de TikTok cerrada* o *El bot no responde* (lleva más de 10 minutos sin dar señal de vida: la computadora está dormida o apagada, o el bot se cerró). Cada estado tiene su color y su icono, y debajo dice **qué tienes que hacer tú** (casi siempre, nada). La página se actualiza sola cada 20 segundos.
 - **Antes de que el bot pueda trabajar:** mientras falte algo (el correo de alertas, la landing o algún texto necesario), Inicio muestra una lista con lo que falta y un botón para ir a cada sitio. Cuando está todo, desaparece.
 - **Pausar / Reanudar:** para el bot **un rato** (sigue abierto, con su ventana de Chrome) o lo pone en marcha. «Reanudar» también es el botón que hay que pulsar después de resolver un captcha o de volver a iniciar sesión.
 - **Apagar el bot / Encender:** «Apagar el bot» (debajo de Pausar, pide confirmación) lo apaga **del todo**: cierra su ventana de Chrome, deja de escribir y la computadora ya puede dormir. **Sigue apagado aunque reinicies la computadora.** Los comentarios nuevos se quedan esperando y se atienden al pulsar **«Encender»**. El panel sigue disponible para volver a encenderlo. No cierres la ventana de Chrome del bot a mano para apagarlo: el sistema la vuelve a abrir.
-- **Avisos:** si TikTok no está dejando pasar los mensajes privados («Mensajes privados en pausa hasta…», con el número de aviso y la espera: 1 h, 4 h o 24 h) o si **no te están llegando los correos de aviso** (con el motivo y un enlace para revisar el correo).
-- **Cola:** cuántos comentarios esperan, cuánto lleva esperando el más antiguo y cuánto se tardaría en atenderlos.
-- **Velocidad de respuesta:** eliges cada cuánto envía el bot un mensaje: cada ~9 min, ~4 min, **~2,5 min (recomendada, con la que empieza)**, ~1,5 min, ~1 min o ~40 s. Debajo de cada una ves cuánto tardaría en atender a 20 personas. Las tres más rápidas están en rojo: pueden hacer que TikTok frene o bloquee la cuenta, y para guardarlas hay que marcar «Entiendo el riesgo». Si TikTok avisa, el bot va más despacio solo.
-- **Máximo de mensajes privados al día:** 40, 60, **100 (recomendado, con el que empieza)**, 150 o 250. Quien no entra hoy queda en la cola para mañana. Por encima de 100 está en rojo y hay que marcar «Entiendo el riesgo»: lo que más vigila TikTok es el total de mensajes al día a gente que no te sigue.
+- **Avisos:** si **no te están llegando los correos de aviso** (con el motivo y un enlace para revisar el correo). Los avisos de TikTok no paran al bot: quedan en *Administración* y te llega un correo informativo.
+- **Cola:** cuántas personas esperan su mensaje, cuánto lleva esperando la más antigua y **«Todas atendidas en ~X»**: lo que tardará el bot en atenderlas a la velocidad y con el máximo al día elegidos (si la cola es más grande que el máximo de un día, cuenta un día por cada máximo). El cálculo es prudente: no cuenta con el extra para seguidores, porque no se sabe de antemano quién te sigue.
+- **Velocidad de respuesta:** el bot trabaja **exactamente** con lo que eliges aquí. Arriba de la tarjeta ves lo que usa ahora:
+  - **Escribe cada ~X:** el tiempo medio entre un mensaje (o respuesta pública) y el siguiente: ~7,5 min, ~4 min, ~2,5 min, **~1,5 min (recomendada, con la que empieza)**, ~1 min o ~40 s. Cada pausa varía un poco al azar para parecer una persona. Las dos más rápidas están en rojo: pueden hacer que TikTok frene o bloquee la cuenta, y para guardarlas hay que marcar «Entiendo el riesgo».
+  - **Descansos:** además, cada 50 personas atendidas descansa 10 minutos (cuenta personas, no acciones: con «A todos» el privado y la respuesta pública a la misma persona cuentan una vez), y cada noche descansa 5 horas seguidas (empieza entre la 1:00 y las 2:00 de la madrugada, hora de Utah, y acaba entre las 6:00 y las 7:00).
+  - **Con lo que trae de serie** (~1,5 min, 300 + 100 al día, «A todos»): unas **300 personas al día** a quien no te sigue y, si parte de la gente te sigue, hasta unas **350** (el tope de la velocidad: 700 acciones al día, dos por persona). Con «Solo a quien tiene los mensajes cerrados» llega a las 300 + el extra de seguidores.
+  - **20 comentarios en ~X:** cuánto tarda en atender a 20 personas con esa velocidad, contando los descansos cortos. Depende también de cómo responde (*Ajustes*): con «A todos» cada persona lleva dos acciones (privado y respuesta pública), así que tarda más que solo con el privado.
+  - **Máximo al día A + B:** el máximo de mensajes privados al día a quien no te sigue (A) y el extra para quien te sigue (B). Si con la velocidad elegida no da tiempo a llegar a ese máximo, debajo dice cuántos caben de verdad («a esta velocidad, unos N»).
+  - Cada velocidad tiene además un tope por hora (para que no haga muchos seguidos) y uno por día; ningún tipo de acción (privados o respuestas públicas) puede gastar más de tres cuartas partes del tope por hora.
+  - Todas estas cifras salen de las mismas cuentas que usa el bot para decidir cuándo escribe. Si TikTok avisa, el bot **no** baja el ritmo solo: si quieres ir más despacio, elige aquí una velocidad más lenta o pausa el bot.
+- **Máximo de mensajes privados al día:** 40, 60, 100, 150, 250, **300 (recomendado, con el que empieza)** o 400. Quien no entra hoy queda en la cola para mañana. Por encima de 300 está en rojo y hay que marcar «Entiendo el riesgo»: lo que más vigila TikTok es el total de mensajes al día a gente que no te sigue.
 - **Además, a quien sigue tu cuenta:** Apagado, +50, **+100 (recomendado, con el que empieza)** o +200 (rojo). Son mensajes extra al día solo para quien sigue tu cuenta: les llega a la bandeja normal (no a «Solicitudes») y TikTok los vigila menos. El bot lo sabe al abrir el perfil de la persona, justo antes de escribirle. Si el cupo general se llena, sigue escribiendo a los seguidores y deja a los demás **en su sitio** de la cola para el día siguiente; para saber quién sigue la cuenta mira perfiles al mismo ritmo elegido.
 - **Textos:** escribe **3 o más versiones** de cada mensaje. El bot las va alternando; mandar siempre el mismo texto es lo que TikTok detecta antes como spam.
 
@@ -120,6 +142,7 @@ Si arriba ves la franja amarilla **«Modo de prueba activo»**, el bot hace todo
   - *Solo a quien tiene los mensajes cerrados* (recomendado): un mensaje privado a cada persona; respuesta pública solo si no se le puede escribir. Además, en cada reel nuevo **publicas tú y fijas** un comentario (por ejemplo «¿Quieres info? Escríbenos por mensaje»): desde la app tarda unos segundos. El bot no lo hace porque abrir la página del vídeo hace que TikTok pida captchas.
   - *A todos*: mensaje privado **y** respuesta pública a cada persona. Gasta más acciones, así que se atiende a menos gente al día.
   - *Solo respuestas públicas*: sin mensajes privados. Úsalo solo si TikTok te limita los mensajes.
+- **Si el mensaje privado no sale, intentarlo… veces** (de 1 a 5; recomendado 3): cuántas veces prueba el bot el privado con una persona antes de contestarle en público pidiéndole que te escriba.
 - **Enlace de tu página (landing)**: la página de la academia a la que el bot manda a cada persona (por ejemplo, la de la clase gratis). **Palabras ofensivas** (esas personas reciben el mensaje privado pero nunca una respuesta pública) y **cuentas del equipo** (sus comentarios se ignoran).
 
 ### Correo
@@ -155,8 +178,8 @@ Si en **Inicio** ves el aviso rojo **«Falta configurar el correo de alertas»**
 
 ![Registro](docs/capturas/panel-registro.png)
 
-- **Registro:** los últimos 500 comentarios y qué se hizo con cada uno. Puedes filtrar por estado, **buscar** por @usuario o texto y **exportar a CSV** (se abre con Excel).
-- **«Enviar mensaje privado ahora»:** sale en cada persona a la que no le llegó el mensaje privado (TikTok no lo dejó pasar, tenía los mensajes cerrados o solo se le contestó en público). Al pulsarlo, el bot le manda **en unos segundos** el mensaje privado de *Textos* (sin esperar su turno) y la fila dice cómo fue: enviado, o que TikTok tampoco lo dejó pasar. Si el bot está en pausa o frenado, sale cuando vuelva a trabajar. Úsalo con cabeza: cada intento que TikTok rechaza puede alargar su bloqueo.
+- **Registro:** los últimos 500 comentarios y qué se hizo con cada uno. Puedes filtrar por estado, **buscar** por @usuario o texto y **exportar a CSV** (se abre con Excel). Con **«Descargar actividad (para soporte)»** bajas un .csv con todo lo que hizo el bot en los últimos 7 días (cada acción con su resultado y lo que tardó, avisos de TikTok, errores, cortes de internet, descansos y el estado de la cola). Si algo no va bien, descárgalo y mándaselo a soporte: con él se ve dónde se atasca.
+- **«Enviar mensaje privado ahora»:** sale en cada persona a la que no le llegó el mensaje privado (TikTok no lo dejó pasar, tenía los mensajes cerrados o solo se le contestó en público). Al pulsarlo, el bot le manda **en unos segundos** el mensaje privado de *Textos* (sin esperar su turno) y la fila dice cómo fue: enviado, o que TikTok tampoco lo dejó pasar. Si el bot está en pausa o parado, sale cuando vuelva a trabajar. Úsalo con cabeza: cada intento que TikTok rechaza puede alargar su bloqueo.
 - **Reels:** los reels que el bot vigila y la **palabra clave** de cada uno (sale sola del texto del video, «Comenta "VENTAS"…»; la puedes cambiar). El bot responde a todos los comentarios igual: la palabra solo sirve para saber de qué video vino cada lead. Cuando fijes el comentario en uno, pulsa «Ya lo fijé» para llevar la cuenta.
 
 ### Usuarios
@@ -177,7 +200,7 @@ Solo para Dueño y Soporte. Muestra **todo lo que pasa** en la instalación:
 
 - **Línea de tiempo:** lo que hace cada usuario en el panel (quién, qué y cuándo; en Ajustes y Textos, el valor de antes y el de después) y lo que hace el bot, por fecha. Se filtra por usuario, nivel (info, aviso, error, crítico), días o texto, y se exporta a CSV.
 - **Errores y fallos:** agrupados, con cuántas veces pasó, la primera y la última vez y la captura si la hay.
-- **Avisos de TikTok:** frenos, captchas, sesión cerrada, privados que no llegan y cada pausa de privados (1 h, 4 h, 24 h).
+- **Avisos de TikTok:** cada aviso que mostró TikTok (con su captura; el bot siguió trabajando), captchas, sesión cerrada y privados que no llegan.
 - **Salud:** estado del bot, última señal de vida, cola, versión, sistema y espacio en disco.
 - **Usuarios y accesos:** quién entró, contraseñas incorrectas e intentos de entrar donde su rol no le deja.
 
@@ -206,18 +229,13 @@ Todos llegan de **«Bot de TikTok»** y el asunto empieza con un color, para enc
 | Asunto (empieza por «Bot de TikTok ·») | Qué significa | Qué hacer |
 |---|---|---|
 | 📊 **Ayer: N mensajes y N respuestas** (9:00 a. m., hora de Utah) | Lo que hizo ayer y cómo está la cola. | Nada. **Si una mañana no llega**, la computadora o el bot están apagados. |
-| 🟡 **Frenado por TikTok, vuelve solo…** | TikTok avisó de ir rápido. El bot baja el ritmo y espera 24 h (48 h si se repite). | Nada; vuelve solo. Si soporte ve en la captura que TikTok no avisó de nada (falsa alarma), lo quita con **«Quitar el freno (solo soporte)»** y su clave (ver *Para desarrollo*). |
-| 🟡 **TikTok no deja pasar los mensajes privados: pausa de 1 h / 4 h / 24 h (aviso N)** | TikTok no deja pasar 10 privados seguidos (o rechazó uno «para proteger nuestra comunidad»). El bot espera 1 h; si al volver a probar tampoco llega, 4 h, y después 24 h. Mientras tanto solo contesta en público, invitando a escribir. | Nada. Si llega varios días seguidos, avisa a soporte. |
-| 🟡 **Pausa de 30 min por errores** | Falló varias veces seguidas y descansa. | Nada. Si llegan varios el mismo día, avisa a soporte. |
+| 🟡 **TikTok mostró un aviso: el bot sigue trabajando** | TikTok enseñó un aviso (ir demasiado rápido, cuenta restringida, una ventana o un aviso que el bot no conoce…). El bot lo apuntó con una captura y **sigue trabajando**; no se para ni baja el ritmo. Si hay más avisos en las 6 horas siguientes, no llega otro correo: los ves en *Administración*. | Nada obligatorio. Mira la captura: si habla de tu cuenta (bloqueo, límite, normas) y prefieres no arriesgar, **pausa el bot** desde Inicio y avisa a soporte. |
+| 🟡 **El bot está teniendo errores: sigue intentándolo** | Fallaron varias acciones seguidas (una página que no cargó, un botón que no apareció…). El bot **no se para**: sigue con lo siguiente y reintenta esas acciones más tarde. Como mucho un correo cada 6 horas. | Nada. Si llega todos los días, avisa a soporte. |
 | 🟡 **Estuvo N sin internet: ya sigue solo** | La computadora se quedó 30 minutos o más sin internet. Mientras tanto el bot no hizo nada y los comentarios esperaron en la cola. | Nada. Si pasa a menudo, revisa el wifi y que la computadora no se duerma. |
 | 🟡 **N personas esperan respuesta** | Entran más comentarios de los que se pueden atender. | Opcional: elegir una velocidad más rápida en *Inicio* (más riesgo) o limitar los días de antigüedad en *Ajustes*. |
 | 🔴 **Te necesita: TikTok pide un captcha / verificar la cuenta** | El bot no lo resuelve solo. | Abre la ventana de Chrome del bot, resuélvelo tú y pulsa **Reanudar** en el panel. |
-| 🔴 **Te necesita: TikTok enseñó una ventana que el bot no conoce** | TikTok abrió una ventana o un aviso nuevo. El bot no sabe si es normal, así que se paró y no sigue solo. | Mira la captura que va en el correo. Si es una ventana normal (novedades, cookies, una encuesta…), pulsa **Reanudar**. Si habla de tu cuenta (bloqueo, límite, normas), no reanudes: espera un día y avisa a soporte. |
-| 🔴 **Te necesita: TikTok puso un aviso que el bot no conoce** | Debajo de un mensaje privado salió un aviso nuevo de TikTok. Puede hablar de la persona o de tu cuenta, así que el bot se paró. | Mira la captura que va en el correo. Si el aviso habla de la otra persona (no recibe mensajes, privacidad…), pulsa **Reanudar**. Si habla de tu cuenta (bloqueo, límite, normas), no reanudes: espera un día y avisa a soporte. |
-| 🔴 **Te necesita: TikTok no deja al bot escribir mensajes con la cuenta de empresa** | La cuenta es de empresa y el bot abre los mensajes por la vía para empresas, pero esta vez TikTok lo llevó al «Centro para empresas», donde el bot no escribe. Se paró para no hacer nada a ciegas. | Reenvía el correo a soporte (lleva la captura) y no pulses **Reanudar** hasta que te lo digan: se volvería a parar en el primer mensaje. |
+| 🟠 **TikTok no dejó escribir un privado con la cuenta de empresa: el bot sigue** | La cuenta es de empresa y esta vez TikTok llevó al bot al «Centro para empresas» en lugar de abrir el chat. A esa persona se le contesta en público y el bot **sigue** con las demás. Como mucho un correo cada 6 horas. | Si llega a menudo, reenvíalo a soporte (lleva la captura). |
 | 🔴 **Te necesita: vuelve a iniciar sesión en TikTok** | TikTok cerró la sesión del bot. | En el panel, **Tu cuenta de TikTok → «Volver a iniciar sesión»** (sección 3), una sola vez con QR, y después **Reanudar**. |
-| 🔴 **Te necesita: TikTok avisó 3 veces esta semana** | Demasiados avisos seguidos. | Habla con soporte antes de pulsar **Reanudar**. |
-| 🔴 **Te necesita: falla una y otra vez** | Puede que TikTok haya cambiado su página. | Avisa a soporte y no pulses **Reanudar** hasta que te lo digan. |
 | 🔴 **Te necesita: falta configurar algo en el panel** | Por ejemplo, no hay textos o falta el enlace de tu página. | Abre el panel: en Inicio está la lista de lo que falta. |
 | 🔴 **No responde desde hace N min** | El bot no da señales de vida. | Comprueba que la computadora está encendida, despierta y con internet, y que Chrome del bot sigue abierto. Si no se arregla, reiníciala. |
 | 🟠 **La revisión diaria de pantallas falló** | TikTok cambió algo en su página. | Avisa a soporte. |
@@ -232,7 +250,7 @@ Al final de algunos correos hay un «Detalle técnico (para soporte)»: no hace 
 - No uses ni cierres la ventana de Chrome del bot (minimizada está bien).
 - Desactiva otras respuestas automáticas a comentarios (por ejemplo, GoHighLevel) para que nadie reciba dos mensajes.
 - El bot lee los mensajes que llegan: a quien escribe le manda el enlace o le pide su número, y los números quedan en **Leads**. Quien pregunta algo que el bot no sabe contestar aparece en Leads para que lo atienda alguien del equipo.
-- **Los primeros días, ve despacio:** la primera semana usa ~4 min y después sube a la recomendada (~2,5 min). No empieces en las rojas. El primer día, pide a 3–5 personas del equipo que comenten un reel y comprueba que les llega el mensaje privado.
+- **Los primeros días, ve despacio:** si la cuenta nunca ha enviado tantos mensajes, la primera semana puedes usar ~2,5 min y después pasar a la recomendada (~1,5 min, con la que empieza). No empieces en las rojas. El primer día, pide a 3–5 personas del equipo que comenten un reel y comprueba que les llega el mensaje privado.
 - Usa la cuenta con normalidad (sube reels como siempre). Un mensaje privado corto y natural, sin muchos emojis, pasa mejor que uno largo de venta.
 
 ## 7. Actualizar (lo hace el soporte)
@@ -287,7 +305,7 @@ uv run pytest                         # tests
 uv run python -m bot --help           # órdenes: iniciar-sesion, panel, instalar, desinstalar, actualizar
 uv run python -m bot instalar --solo-mostrar
 uv run python scripts/probar_alertas.py tu@email.com   # envía las 5 alertas de prueba (SMTP del .env)
-uv run python -m bot clave-soporte    # crea o cambia la clave de soporte que pide «Quitar el freno»
+uv run python -m bot clave-soporte    # crea o cambia la clave de soporte (la pide Administración para el servidor de soporte)
 ```
 
 Variable `BOT_TIKTOK_DATOS` para usar otra carpeta de datos (tests). El código no guarda nada dentro de esta carpeta.

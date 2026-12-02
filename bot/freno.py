@@ -1,15 +1,23 @@
-"""Freno (PLAN-OFICIAL §7.3). Ante la duda, parar; nunca resolver nada solo.
+"""Freno (PLAN-OFICIAL §7.3). Nunca resuelve nada solo; desde el 1 dic, el bot solo se para si de verdad no puede seguir.
 
-| Situación                                        | Qué hace                                         |
-|--------------------------------------------------|--------------------------------------------------|
-| Aviso (demasiado rápido, restringido)            | baja 1 nivel, espera 24 h                        |
-| Ventana o aviso que el bot no conoce             | parado_revision (auditoría 29 nov #29)           |
-| 2.º aviso en 7 días                              | baja otro nivel, espera 48 h                     |
-| 3.er aviso en 7 días                             | parado_revision (no vuelve solo)                 |
-| Captcha o verificación                           | parado_revision inmediato                        |
-| Sesión cerrada                                   | sesion_cerrada                                   |
-| 5 errores técnicos seguidos                      | pausa 30 min; la 3.ª pausa en 24 h → revisión    |
-| Error y no hay internet (D68)                    | sin_internet: no cuenta como error; sigue solo   |
+| Situación                                        | Qué hace                                          |
+|--------------------------------------------------|---------------------------------------------------|
+| Aviso (demasiado rápido, restringido), ventana   | 1 dic: sigue trabajando; queda en el registro y   |
+| o aviso que el bot no conoce, aviso bajo un chat | sale un correo informativo (como mucho 1 cada 6 h)|
+| Cuenta de empresa sin acceso a los mensajes      | 1 dic: igual, con su propio correo (1 cada 6 h)   |
+| Captcha o verificación                           | parado_revision inmediato                         |
+| Sesión cerrada                                   | sesion_cerrada                                    |
+| Errores técnicos (5 o más seguidos)              | 1 dic: sigue; correo informativo (1 cada 6 h)     |
+| Error y no hay internet (D68)                    | sin_internet: no cuenta como error; sigue solo    |
+
+1 dic (decisión del usuario, aceptada por el cliente): el bot funciona 24/7 y NUNCA se para solo salvo por lo que
+necesita a una persona o a la red: captcha o verificación (parado_revision), sesión cerrada (sesion_cerrada) y sin
+internet (sin_internet, sigue solo al volver). Antes un aviso de ritmo lo frenaba 24/48 h y bajaba el nivel, 3 avisos
+en 7 días lo paraban, una ventana o un aviso desconocidos lo paraban al primero, la cuenta de empresa lo dejaba en
+revisión y 5 errores seguidos lo pausaban 30 min. Nada de eso existe ya: el modo `frenado` no lo pone nadie (se
+conserva por compatibilidad con bases de una versión anterior; `quitar_frenos_viejos` lo quita al arrancar).
+Para no martillar una página rota, cada acción fallida espera su reintento (ejecutor) y cada lectura fallida su turno
+normal del ritmo (bucle).
 
 "Esperar" = ninguna acción ni lectura en TikTok (lo hace cumplir el bucle).
 Cada caso devuelve una `Alerta` para el email (la envía alertas.py, tarea F2).
@@ -17,6 +25,7 @@ Cada caso devuelve una `Alerta` para el email (la envía alertas.py, tarea F2).
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
 from collections.abc import Callable
@@ -27,24 +36,35 @@ from bot import config, ritmo
 from bot import redaccion as r
 from bot.ritmo import _fecha, iso
 
-AVISOS_DE_RITMO = ("demasiado_rapido", "restringido")
+log = logging.getLogger("bot.freno")
+
+# 1 dic: avisos con los que el bot sigue trabajando (cualquier clase que no sea de las que paran cuenta como estas,
+# también `cuenta_empresa`).
+AVISOS_QUE_NO_FRENAN = ("demasiado_rapido", "restringido", "desconocido", "aviso_chat", "cuenta_empresa")
 AVISOS_DE_PERSONA = ("captcha", "verificacion")
+# 1 dic: las únicas clases de aviso que paran al bot (necesitan a una persona).
+AVISOS_QUE_PARAN = (*AVISOS_DE_PERSONA, "sesion_cerrada")
+# 1 dic: con estos errores seguidos sale un correo informativo; el bot no se pausa (antes, pausa de 30 min).
 ERRORES_SEGUIDOS = 5
-PAUSA_ERRORES = timedelta(minutes=30)
-PAUSAS_ERRORES_PARA_REVISION = 3
-ESPERAS = {1: timedelta(hours=24), 2: timedelta(hours=48)}
+# 1 dic: el correo informativo de un aviso de TikTok, de la cuenta de empresa o de errores seguidos sale como mucho
+# una vez en este tiempo, cada uno con su contador (no llenar la bandeja).
+CORREO_AVISO_CADA = timedelta(hours=6)
 # D68: sin internet, se vuelve a mirar cada minuto; si el corte duró al menos esto, al volver se avisa por correo.
 ESPERA_RED = timedelta(minutes=1)
 AVISAR_CORTE_DESDE = timedelta(minutes=30)
 MENSAJE_SIN_INTERNET = "Sin internet: sigue solo cuando vuelva la conexión"
-# Modos en que el bot no toca TikTok hasta que pase algo (una espera, una persona, internet). «Apagar» y «Encender»
-# no los borran: si no, apagar y encender saltaría un freno de TikTok o un captcha sin resolver (revisión 29 nov).
+# Modos en que el bot no toca TikTok hasta que pase algo (una persona, internet). «Apagar» y «Encender» no los borran:
+# si no, apagar y encender saltaría un captcha sin resolver (revisión 29 nov). 1 dic: «frenado» ya no lo pone nadie;
+# sigue en la lista solo por una base de una versión anterior (al arrancar, `quitar_frenos_viejos` lo quita).
 MODOS_PARADO = ("frenado", "parado_revision", "sesion_cerrada", "sin_internet")
+# 1 dic: mensajes de las paradas que ponía una versión anterior y que ya no existen (las quita `quitar_frenos_viejos`).
+PARADAS_VIEJAS = (r"avisos de TikTok en 7 días", r"ventana que el bot no conoce", r"aviso que el bot no conoce",
+                  r"errores técnicos repetidos", r"errores seguidos", r"cuenta de empresa", r"Centro para empresas")
 
 
 @dataclass(frozen=True)
 class Alerta:
-    tipo: str  # frenado | necesita_persona
+    tipo: str  # necesita_persona | aviso (1 dic: solo informativo) | frenado (solo «estuvo X sin internet»)
     asunto: str
     cuerpo: str
     captura: str | None = None
@@ -52,7 +72,7 @@ class Alerta:
 
 @dataclass(frozen=True)
 class Resultado:
-    modo: str  # activo | frenado | parado_revision | sesion_cerrada
+    modo: str  # activo | parado_revision | sesion_cerrada | sin_internet (1 dic: nada devuelve ya «frenado»)
     hasta: datetime | None = None
     alerta: Alerta | None = None
 
@@ -110,64 +130,9 @@ class Freno:
     # ------------------------------------------------------------ casos
 
     def aviso(self, clase: str, detalle: str, captura: str | None, ahora: datetime) -> Resultado:
-        """`clase`: demasiado_rapido | restringido | desconocido | captcha | verificacion | sesion_cerrada |
-        cuenta_empresa."""
+        """`clase`: demasiado_rapido | restringido | desconocido | aviso_chat | captcha | verificacion | sesion_cerrada |
+        cuenta_empresa. Solo paran captcha, verificación y sesión cerrada (1 dic): cualquier otra devuelve `activo`."""
         with self.conn:
-            if clase == "cuenta_empresa":
-                # Auditoría 28 nov: no es un aviso de ritmo (no baja el nivel ni cuenta para los 3 en 7 días).
-                # 30 nov: el bot ya trabaja con cuentas de empresa (escena de empresa, ver pantallas/tiktok.py). Este
-                # aviso solo llega si ni así TikTok deja abrir el chat: se para en vez de fallar mensaje tras mensaje.
-                self._evento("cuenta_empresa", detalle, captura, ahora)
-                self._poner_modo("parado_revision", None,
-                                 "Parado: TikTok no deja abrir los mensajes de la cuenta de empresa fuera del Centro para empresas")
-                return Resultado("parado_revision", None, Alerta(
-                    "necesita_persona",
-                    r.asunto(r.TE_NECESITA, "Te necesita: TikTok no deja al bot escribir mensajes con la cuenta de empresa"),
-                    "La cuenta es de empresa y el bot abre los mensajes privados por la vía para cuentas de empresa. "
-                    "Esta vez TikTok no lo dejó: llevó al bot al «Centro para empresas», donde el bot no escribe. "
-                    "Para no hacer nada a ciegas, el bot se paró y no repetirá ningún mensaje.\n\n"
-                    "Qué tienes que hacer:\n"
-                    "1. Escribe a soporte y reenvíales este correo (lleva la captura que necesitan).\n"
-                    "2. No pulses «Reanudar» hasta que soporte te lo diga: el bot se volvería a parar en el primer "
-                    f"mensaje privado.{_con_captura(captura)}{r.tecnico(detalle)}", captura))
-
-            if clase == "aviso_chat":
-                # D67 (decisión del usuario, 28 nov): aviso desconocido bajo un privado. Puede ser sobre nuestra cuenta:
-                # se para hasta que una persona lo mire. No baja el nivel ni cuenta como aviso de ritmo (puede ser
-                # solo sobre la otra persona); si era de ritmo, la persona puede esperar antes de reanudar.
-                self._evento("aviso_chat", detalle, captura, ahora)
-                self._poner_modo("parado_revision", None, "Parado: TikTok puso un aviso que el bot no conoce")
-                return Resultado("parado_revision", None, Alerta(
-                    "necesita_persona",
-                    r.asunto(r.TE_NECESITA, "Te necesita: TikTok puso un aviso que el bot no conoce"),
-                    "Debajo de un mensaje privado del bot, TikTok mostró un aviso que el bot no conoce. Puede ser sobre "
-                    "la persona (por ejemplo, que no recibe mensajes) o sobre tu cuenta (por ejemplo, un bloqueo "
-                    "temporal). Para cuidar la cuenta, el bot se paró y no sigue hasta que alguien lo mire.\n\n"
-                    "Qué tienes que hacer:\n"
-                    "1. Mira la captura que va con este correo y lee el aviso.\n"
-                    "2. Si habla de la otra persona (no puede recibir mensajes, privacidad…), abre «Panel del bot» y "
-                    "pulsa «Reanudar».\n"
-                    "3. Si habla de tu cuenta (bloqueo, límite, normas…), no reanudes: espera un día y escribe a soporte "
-                    f"con este correo.{_con_captura(captura)}{r.tecnico(detalle)}", captura))
-
-            if clase == "desconocido":
-                # Auditoría 29 nov #29 (decisión del usuario): ante una ventana de TikTok que el bot no conoce, se para y
-                # avisa a una persona («ante un aviso, se para»). Antes frenaba 24 h y seguía solo. No baja el nivel ni
-                # cuenta como aviso de ritmo: puede ser una ventana normal que TikTok estrenó.
-                self._evento("aviso_desconocido", detalle, captura, ahora)
-                self._poner_modo("parado_revision", None, "Parado: TikTok enseñó una ventana que el bot no conoce")
-                return Resultado("parado_revision", None, Alerta(
-                    "necesita_persona",
-                    r.asunto(r.TE_NECESITA, "Te necesita: TikTok enseñó una ventana que el bot no conoce"),
-                    "TikTok enseñó una ventana o un aviso que el bot no conoce. Para cuidar la cuenta, el bot se paró y "
-                    "no sigue hasta que alguien lo mire.\n\n"
-                    "Qué tienes que hacer:\n"
-                    "1. Mira la captura que va con este correo.\n"
-                    "2. Si es una ventana normal de TikTok (novedades, cookies, una encuesta…), abre «Panel del bot» y "
-                    "pulsa «Reanudar».\n"
-                    "3. Si habla de tu cuenta (bloqueo, límite, normas…), no reanudes: espera un día y escribe a soporte "
-                    f"con este correo.{_con_captura(captura)}{r.tecnico(detalle)}", captura))
-
             if clase == "sesion_cerrada":
                 self._evento("sesion_cerrada", detalle, captura, ahora)
                 self._poner_modo("sesion_cerrada", None, "Sesión de TikTok cerrada: hay que iniciarla a mano")
@@ -185,40 +150,42 @@ class Freno:
                     f"TikTok pidió {r.aviso(clase)} y el bot se paró. No lo resuelve solo: lo tiene que hacer una persona.\n\n"
                     f"{PASOS_REVISION}{_con_captura(captura)}{r.tecnico(detalle)}", captura))
 
-            # aviso de ritmo (o desconocido)
-            self._evento("aviso_tiktok", f"{clase}: {detalle}", captura, ahora)
-            avisos_7d = self._contar("aviso_tiktok", ahora - timedelta(days=7))
-            self.conn.execute("UPDATE estado_bot SET frenos_7d = ? WHERE id = 1", (avisos_7d,))
-
-            if avisos_7d >= 3:
-                self._poner_modo("parado_revision", None, f"Parado: {avisos_7d} avisos de TikTok en 7 días")
-                return Resultado("parado_revision", None, Alerta(
-                    "necesita_persona", r.asunto(r.TE_NECESITA, f"Te necesita: TikTok avisó {avisos_7d} veces esta semana"),
-                    f"TikTok mostró avisos {avisos_7d} veces en los últimos 7 días (el último: {r.aviso(clase)}). "
-                    "Para cuidar la cuenta, el bot se paró y no vuelve solo.\n\n"
-                    "Qué tienes que hacer:\n"
-                    "1. Habla con soporte antes de reanudar: puede que haya que bajar el ritmo o esperar unos días.\n"
-                    "2. Cuando lo decidan, abre «Panel del bot» y pulsa «Reanudar»."
-                    f"{_con_captura(captura)}{r.tecnico(detalle)}", captura))
-
-        nivel = config.leer(self.conn, "nivel_ritmo")
-        if nivel > 1:
-            ritmo.cambiar_nivel(self.conn, nivel - 1, ahora, f"aviso de TikTok ({clase})")
-        hasta = ahora + ESPERAS[avisos_7d]
-        with self.conn:
-            # «nivel previo» sirve para deshacerlo si soporte ve que fue una falsa alarma.
-            self._evento("freno", f"{clase}: espera hasta {iso(hasta)} · nivel previo {nivel}", captura, ahora)
-            self._poner_modo("frenado", hasta, f"TikTok mostró {r.aviso(clase)}")
-        return Resultado("frenado", hasta, Alerta(
-            "frenado", r.asunto(r.SOLO_AVISO, f"Frenado por TikTok, vuelve solo {r.cuando(hasta, ahora, con_zona=False)}"),
-            f"TikTok mostró {r.aviso(clase)}. Para cuidar la cuenta, el bot baja el ritmo al nivel {max(1, nivel - 1)} "
-            f"y no hará nada en TikTok hasta {r.cuando(hasta, ahora)}. Después sigue solo.\n\n"
-            f"No tienes que hacer nada.{r.tecnico(detalle)}",
+            if clase == "cuenta_empresa":
+                # 1 dic (decisión del usuario): ya no para. Ni con la vía de empresa (30 nov) dejó TikTok abrir el chat:
+                # queda en el registro con su captura (para soporte) y el ejecutor lo trata como un privado que no se
+                # pudo enviar (a esa persona se le responde en público). Correo como mucho una vez cada 6 h, con su
+                # propio contador: un aviso de ritmo no lo tapa.
+                reciente = self._contar("cuenta_empresa", ahora - CORREO_AVISO_CADA) > 0
+                self._evento("cuenta_empresa", detalle, captura, ahora)
+            else:
+                # 1 dic (decisión del usuario): demasiado rápido, restringido, ventana o aviso desconocidos y aviso bajo
+                # un chat ya no frenan. No cambia el modo, no baja el nivel ni cuenta para nada: queda en el registro
+                # (con su captura, para que soporte lo vea) y se avisa por correo, como mucho una vez cada 6 h.
+                reciente = self._contar("aviso_tiktok", ahora - CORREO_AVISO_CADA) > 0
+                self._evento("aviso_tiktok", f"{clase}: {detalle}", captura, ahora)
+        if reciente:
+            return Resultado("activo")
+        if clase == "cuenta_empresa":
+            return Resultado("activo", None, Alerta(
+                "aviso", r.asunto(r.REVISAR, "TikTok no dejó escribir un privado con la cuenta de empresa: el bot sigue"),
+                "La cuenta es de empresa y el bot abre los mensajes privados por la vía para cuentas de empresa. Esta vez "
+                "TikTok no lo dejó: llevó al bot al «Centro para empresas», donde el bot no escribe. El bot no escribió "
+                "nada a ciegas: a esa persona le responde en público y sigue trabajando con normalidad.\n\n"
+                "Qué tienes que hacer: reenvía este correo a soporte (lleva la captura que necesitan). Si vuelve a pasar "
+                "en las próximas 6 horas, no te llegará otro correo: lo verás en el registro del panel."
+                f"{_con_captura(captura)}{r.tecnico(detalle)}", captura))
+        return Resultado("activo", None, Alerta(
+            "aviso", r.asunto(r.SOLO_AVISO, "TikTok mostró un aviso: el bot sigue trabajando"),
+            f"TikTok mostró {r.aviso(clase)}. El bot lo deja apuntado en el registro y sigue trabajando a su ritmo "
+            "normal: lo que estaba haciendo en ese momento lo vuelve a intentar más tarde.\n\n"
+            "No tienes que hacer nada. Si vuelve a pasar en las próximas 6 horas, no te llegará otro correo: lo verás "
+            f"en el registro del panel.{_con_captura(captura)}{r.tecnico(detalle)}",
             captura))
 
     def error_tecnico(self, detalle: str, captura: str | None, ahora: datetime,
                       al_actuar: bool = True) -> Resultado | None:
-        """Un error que no es de TikTok (selector, red...). None si aún no toca frenar.
+        """Un error que no es de TikTok (selector, red...). Nunca para al bot (1 dic): devuelve None o, con
+        `ERRORES_SEGUIDOS` o más seguidos, un `Resultado` activo con un correo informativo (como mucho uno cada 6 h).
         `al_actuar=False`: fallo al leer o al cargar una página fuera de un envío (p. ej. la red tardó más de 20 s).
         D68: si en ese momento no hay internet, no cuenta (ver `sin_internet`)."""
         if self.sin_internet(detalle, ahora):
@@ -229,28 +196,21 @@ class Freno:
             self._evento("error", detalle, captura, ahora)
         if self.errores_seguidos < ERRORES_SEGUIDOS:
             return None
-        self.errores_seguidos, self.error_al_actuar = 0, False
+        # 1 dic (decisión del usuario): ya no hay pausa de 30 min. El bot sigue: cada acción fallida espera su
+        # reintento (ejecutor) y cada lectura fallida su turno del ritmo (bucle), así que no martillea una página rota.
+        # Solo se avisa, como mucho una vez cada 6 h (evento `errores_seguidos`, que el panel enseña en el registro).
+        if self._contar("errores_seguidos", ahora - CORREO_AVISO_CADA) > 0:
+            return None
         with self.conn:
-            self._evento("pausa_errores", detalle, captura, ahora)
-            pausas = self._contar("pausa_errores", ahora - timedelta(hours=24))
-            if pausas >= PAUSAS_ERRORES_PARA_REVISION:
-                self._poner_modo("parado_revision", None, "Parado: errores técnicos repetidos")
-                return Resultado("parado_revision", None, Alerta(
-                    "necesita_persona", r.asunto(r.TE_NECESITA, "Te necesita: falla una y otra vez, avisa a soporte"),
-                    f"El bot falló muchas veces en las últimas 24 horas ({pausas} pausas por errores) y se paró. "
-                    "Puede que TikTok haya cambiado su página.\n\n"
-                    "Qué tienes que hacer:\n"
-                    "1. Avisa a soporte y reenvíales este correo.\n"
-                    "2. No pulses «Reanudar» hasta que soporte te lo diga."
-                    f"{_con_captura(captura)}{r.tecnico(detalle)}", captura))
-            hasta = ahora + PAUSA_ERRORES
-            self._poner_modo("frenado", hasta, "Pausa de 30 min por errores seguidos")
-        return Resultado("frenado", hasta, Alerta(
-            "frenado", r.asunto(r.SOLO_AVISO, f"Pausa de 30 min por errores · vuelve solo a las {r.hora(hasta)}"),
-            f"El bot falló {ERRORES_SEGUIDOS} veces seguidas, así que descansa 30 minutos y lo vuelve a intentar "
-            f"{r.cuando(hasta, ahora)}.\n\n"
-            "No tienes que hacer nada. Si te llegan varios correos como este el mismo día, avisa a soporte."
-            f"{r.tecnico(detalle)}", captura))
+            self._evento("errores_seguidos", f"{self.errores_seguidos} errores seguidos; último: {detalle}"[:1000],
+                         captura, ahora)
+        return Resultado("activo", None, Alerta(
+            "aviso", r.asunto(r.SOLO_AVISO, "El bot está teniendo errores: sigue intentándolo"),
+            f"El bot falló {self.errores_seguidos} veces seguidas. No se para: lo que falló lo vuelve a intentar más "
+            "tarde y sigue con lo demás a su ritmo normal.\n\n"
+            "No tienes que hacer nada. Si vuelve a pasar en las próximas 6 horas, no te llegará otro correo: lo verás "
+            "en el registro del panel. Si te llegan correos como este varios días seguidos, avisa a soporte."
+            f"{_con_captura(captura)}{r.tecnico(detalle)}", captura))
 
     def sin_internet(self, detalle: str, ahora: datetime) -> bool:
         """D68 (idea de taktik-bot: «red perdida» es un motivo propio, no un fallo de la página). Tras un fallo, ¿es
@@ -297,7 +257,8 @@ class Freno:
     # ------------------------------------------------------------ estado
 
     def estado(self, ahora: datetime) -> Resultado:
-        """Modo actual. Si la espera de un freno ya pasó, vuelve a `activo` (y lo apunta)."""
+        """Modo actual. Si la espera de un freno ya pasó, vuelve a `activo` (y lo apunta). 1 dic: `frenado` solo puede
+        venir de una versión anterior (y `quitar_frenos_viejos` lo quita al arrancar); se deja por si acaso."""
         e = self.conn.execute("SELECT modo, frenado_hasta FROM estado_bot WHERE id = 1").fetchone()
         if e["modo"] == "frenado" and e["frenado_hasta"] and ahora >= _fecha(e["frenado_hasta"]):
             with self.conn:
@@ -317,7 +278,9 @@ class Freno:
     def quitar_falsa_alarma(self, ahora: datetime) -> bool:
         """Soporte (con su clave, desde el panel) vio que el último freno fue una falsa alarma: TikTok no avisó
         de nada. Deshace ese freno: vuelve a trabajar, al nivel de antes, y el aviso deja de contar para
-        «3 avisos en 7 días». Solo vale con el bot en `frenado` (un captcha o una revisión no se quitan así)."""
+        «3 avisos en 7 días». Solo vale con el bot en `frenado` (un captcha o una revisión no se quitan así).
+        1 dic: un aviso ya no frena, así que esto solo sirve para un freno que dejó una versión anterior (el panel aún
+        lo importa); al arrancar, `quitar_frenos_viejos` ya los quita solo."""
         if self.conn.execute("SELECT modo FROM estado_bot WHERE id = 1").fetchone()[0] != "frenado":
             return False
         origen = self.conn.execute("SELECT tipo FROM eventos WHERE tipo IN ('freno', 'pausa_errores') "
@@ -345,3 +308,40 @@ class Freno:
             self._evento("reanudar", "reanudado a mano desde el panel", None, ahora)
             self._poner_modo("activo", None, "Activo")
         self.errores_seguidos, self.error_al_actuar = 0, False
+
+    def quitar_frenos_viejos(self, ahora: datetime) -> bool:
+        """1 dic (decisión del usuario): al arrancar, deshace lo que una versión anterior dejó parado por un aviso de
+        TikTok, por errores o por la cuenta de empresa, porque ahora eso ya no para al bot:
+        - `frenado`, venga de lo que venga → activo. Si fue por un aviso (el último de 'freno'/'pausa_errores' es
+          'freno') y ese freno bajó el nivel, vuelve al «nivel previo» que apuntó. Una pausa de 30 min por errores
+          también se quita (ya no existe).
+        - `parado_revision` por «N avisos de TikTok en 7 días», ventana o aviso que el bot no conoce, errores técnicos
+          o la cuenta de empresa («TikTok no deja abrir los mensajes de la cuenta de empresa…») → activo.
+        Captcha, verificación y sesión cerrada no se tocan (de verdad hace falta una persona).
+        Se puede llamar cada vez que arranca: si no hay nada que quitar, no hace nada. Devuelve si quitó algo."""
+        e = self.conn.execute("SELECT modo, mensaje FROM estado_bot WHERE id = 1").fetchone()
+        if e is None:
+            return False
+        previo = None
+        if e["modo"] == "frenado":
+            origen = self.conn.execute("SELECT tipo, detalle FROM eventos WHERE tipo IN ('freno', 'pausa_errores') "
+                                       "ORDER BY id DESC LIMIT 1").fetchone()
+            if origen is not None and origen["tipo"] == "freno":
+                m = re.search(r"nivel previo (\d+)", origen["detalle"] or "")
+                previo = int(m.group(1)) if m else None
+                motivo = "frenado por un aviso de TikTok"
+            else:
+                motivo = "en pausa por errores seguidos"
+        elif e["modo"] == "parado_revision" and any(re.search(p, e["mensaje"] or "") for p in PARADAS_VIEJAS):
+            motivo = f"«{e['mensaje']}»"
+        else:
+            return False
+        with self.conn:
+            self._evento("reanudar", "1 dic: los avisos de TikTok, la cuenta de empresa y los errores ya no paran al "
+                                     f"bot; estaba {motivo} y sigue trabajando", None, ahora)
+            self._poner_modo("activo", None, "Activo")
+        if previo and previo != config.leer(self.conn, "nivel_ritmo"):
+            ritmo.cambiar_nivel(self.conn, previo, ahora, "1 dic: los avisos ya no bajan el nivel; vuelve al de antes")
+        self.errores_seguidos, self.error_al_actuar = 0, False
+        log.info("Quitada una parada de una versión anterior (%s): el bot sigue trabajando", motivo)
+        return True

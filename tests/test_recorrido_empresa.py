@@ -103,12 +103,23 @@ def test_con_cuenta_de_empresa_en_modo_de_prueba_no_sale_nada(mundo):
     assert falso.enviados == [] and privados(falso) == {}
 
 
-def test_si_tiktok_tampoco_deja_la_escena_de_empresa_se_para_sin_enviar(mundo):
-    """Plan B de seguridad: si con la cuenta real la escena de empresa no sirviera, el bot para y avisa (una vez)."""
+def test_1dic_si_tiktok_tampoco_deja_la_escena_de_empresa_no_se_para_y_responde_en_publico(mundo):
+    """1 dic (decisión del usuario): si con la cuenta real la escena de empresa no sirviera, el bot ya no se para.
+    No escribe a ciegas en el Centro para empresas: el privado cuenta como fallido, a la persona se le responde en
+    público y sale un correo informativo para soporte (uno, aunque falle varias veces)."""
     conn, falso, bucle, correos = mundo
     falso.escena_bloqueada = True
     comentar(falso, "r1", "c1", "ana", "Info", AHORA.replace(minute=0))
-    correr(bucle, AHORA, lambda: modo(conn) == "parado_revision", max_minutos=60)
-    assert falso.enviados == []
-    assert estados(conn)["c1"] not in TERMINADOS  # sigue pendiente: se atiende cuando se arregle
-    assert len([a for a in urgentes(correos) if "empresa" in a]) == 1
+    vistos = set()
+
+    def terminado():
+        vistos.add(modo(conn))
+        return estados(conn).get("c1") in TERMINADOS
+
+    correr(bucle, AHORA, terminado, max_minutos=6 * 60)
+    assert not vistos & {"parado_revision", "frenado"}, vistos
+    assert falso.enviados == [] and privados(falso) == {}
+    assert any(p.get("responde") for p in falso.publicados)  # respondida en público
+    assert [a for a in urgentes(correos) if "empresa" in a] == []
+    assert len([c for c in correos if "empresa" in c.asunto]) == 1
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'cuenta_empresa'").fetchone()[0] >= 1

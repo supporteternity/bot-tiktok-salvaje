@@ -3,7 +3,8 @@
 El cliente tiene la versión anterior instalada: base con config, textos y comentarios, sin la clave `cuenta_empresa`
 (no existía) y el bot en «parado_revision» por el aviso antiguo `cuenta_empresa`. `actualizar` (sin parar ni arrancar
 servicios) tiene que dejar la base usable: la clave nueva vale False, los datos siguen, «Reanudar» sale de la parada y
-el panel abre Inicio, Ajustes y Administración con los eventos nuevos.
+el panel abre Inicio, Ajustes y Administración con los eventos nuevos. 1 dic: la cuenta de empresa ya no para al bot,
+así que al arrancar la versión nueva esa parada antigua se quita sola.
 """
 
 import json
@@ -89,7 +90,7 @@ def test_actualizar_con_base_en_uso_y_parada_por_cuenta_de_empresa(base_vieja, s
         assert todo["cuenta_empresa"] is False
         assert c.execute("SELECT COUNT(*) FROM comentarios").fetchone()[0] == 3
         assert c.execute("SELECT contenido FROM textos WHERE tipo = 'dm'").fetchone()[0] == "Hola {nombre}, mira {landing}"
-        # La parada sigue: actualizar no reanuda nada solo (lo decide una persona con soporte).
+        # Actualizar no toca el estado; 1 dic: es el bot, al arrancar (`quitar_frenos_viejos`), quien la quita.
         assert tuple(c.execute("SELECT modo, mensaje FROM estado_bot").fetchone()) == ("parado_revision", AVISO_ANTIGUO)
 
         # Lo que la versión nueva apunta al detectar la cuenta de empresa.
@@ -138,3 +139,15 @@ def test_actualizar_dos_veces_no_cambia_nada(base_vieja, sin_servicios):
     assert c.execute("SELECT COUNT(*) FROM config WHERE clave = 'cuenta_empresa'").fetchone()[0] == 1
     assert config.leer(c, "cuenta_empresa") is True
     c.close()
+
+
+def test_1dic_al_arrancar_la_version_nueva_quita_la_parada_antigua_por_cuenta_de_empresa(base_vieja, sin_servicios):
+    assert actualizar.actualizar() == 0
+    c = db.conectar()
+    try:
+        f = freno.Freno(c)
+        assert f.quitar_frenos_viejos(datetime.now(UTC)) is True  # lo que hace bucle.correr() al arrancar
+        assert c.execute("SELECT modo FROM estado_bot").fetchone()[0] == "activo"
+        assert f.quitar_frenos_viejos(datetime.now(UTC)) is False  # idempotente
+    finally:
+        c.close()

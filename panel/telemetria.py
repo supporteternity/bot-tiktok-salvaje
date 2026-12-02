@@ -37,7 +37,9 @@ CADA_LATIDO = timedelta(minutes=5)
 HORA_RESUMEN = time(9, 0)  # como el correo de resumen (hora de Utah)
 TIEMPO = 15  # segundos de espera por petición
 _USUARIO = re.compile(r"@([\w.]+)")
-_AVISO = re.compile(r"Aviso (\d+)")  # «Aviso N: …» al principio del detalle de `pausa_privados` (bot/ejecutor.py)
+# «Aviso N: …» al principio del detalle de `pausa_privados`. Histórico: desde el 1 dic el bot ya no pausa los privados,
+# pero instalaciones viejas pueden tener esos eventos sin enviar todavía.
+_AVISO = re.compile(r"Aviso (\d+)")
 
 
 class ErrorCentral(RuntimeError):
@@ -200,14 +202,14 @@ def _del_panel(conn: sqlite3.Connection, desde: int, cuenta: str) -> list[dict]:
 
 def _latido(conn: sqlite3.Connection, ahora: datetime) -> dict:
     s = admin.salud(conn, ahora)
-    pausa = s.get("pausa_privados")
     return {"origen": "latido", "id_local": int(ahora.timestamp() // 60), "tipo": "latido", "nivel": "info",
             "detalle": s["mensaje"][:300], "creado_en": iso(ahora),
             "datos": {"modo": s["modo"], "mensaje": s["mensaje"][:300], "ultimo_latido_bot": s["latido"],
                       "sin_latido_bot": s["sin_latido"], "frenado_hasta": s["frenado_hasta"],
                       "nivel_ritmo": s["nivel_ritmo"], "cola": s["cola"], "dm_24h": s["dm_24h"],
                       "acciones_24h": s["acciones_24h"], "errores_24h": s["errores_24h"],
-                      "pausa_privados": {"hasta": iso(pausa.hasta), "nivel": pausa.nivel} if pausa else None,
+                      # 1 dic: ya no hay pausa de privados. La clave sigue (siempre None) para no romper al servidor.
+                      "pausa_privados": None,
                       "modo_prueba": bool(config.leer(conn, "modo_prueba")), "version": s["version"],
                       "esquema": s["esquema"], "sistema": s["sistema"], "disco": s["disco"],
                       "poco_disco": s["poco_disco"]}}

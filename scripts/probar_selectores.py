@@ -2,7 +2,8 @@
 
 NO actúa: no escribe, no envía, no publica, no fija. Solo navega y mira (abrir el chat = pulsar «Mensaje», o
 con cuenta de empresa, el enlace directo con la escena de empresa).
-El vigía revisa cada página: si sale un aviso, captcha o verificación, se para y lo dice.
+El vigía revisa cada página: si sale un aviso, captcha o verificación, la prueba se para y lo dice (es una
+prueba a mano: mejor mirarlo antes de seguir; el bot, desde el 1 dic, con un aviso solo lo apunta y sigue).
 Necesita la sesión del bot iniciada (python -m bot iniciar-sesion). Si el bot está instalado como
 servicio, se para mientras dura la prueba y se vuelve a arrancar al final.
 
@@ -20,7 +21,7 @@ carpeta `capturas/` de los datos del bot) para calibrar a distancia. En las pág
 borrosa y el HTML se guarda sin textos ni scripts (puede haber teléfonos de leads): sirve para ver la estructura.
 Un fallo técnico en una pantalla no corta el script: un ErrorPantalla al abrir el chat (o que una página no cargue)
 queda como fila FALLA con su detalle y se sigue con las demás pantallas. Solo un aviso de TikTok (captcha,
-verificación, sesión cerrada…) para la prueba entera (fila AVISO), igual que pararía al bot.
+verificación, sesión cerrada, aviso de ritmo…) para la prueba entera (fila AVISO).
 Los selectores que solo aparecen al actuar (botón de enviar, menú de fijar…) o sin sesión salen como
 «SIN COMPROBAR»: se calibran en las pruebas reales.
 """
@@ -162,7 +163,7 @@ def mirar_bandeja(ctx) -> bool:
 def probar(pantallas, usuario: str, reel_id: str | None, empresa: bool = False) -> list[Fila]:
     """Recorre las pantallas y devuelve una fila por cosa mirada. Un fallo técnico en una pantalla (no carga, se
     corta…) se apunta como FALLA y se sigue con la siguiente; un aviso de TikTok (captcha, verificación, sesión
-    cerrada…) para toda la prueba, como en el bot."""
+    cerrada…) para toda la prueba."""
     ctx = pantallas.contexto()
     filas: list[Fila] = []
     estado = {"empresa": empresa or ctx.empresa, "datos": None}  # ctx.empresa: ya apuntada por el bot en config

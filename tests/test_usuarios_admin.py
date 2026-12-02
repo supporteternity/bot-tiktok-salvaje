@@ -335,6 +335,26 @@ def test_administracion_ensena_panel_y_bot_juntos_con_filtros(conn, dueno):
     assert "Pausar el bot" in csv and "captcha" in csv.lower()
 
 
+def test_avisos_de_tiktok_son_informativos_y_los_frenos_antiguos_se_ven_como_historicos(conn, dueno):
+    """1 dic: un aviso de TikTok ya no frena el bot. En Administración se ve como información (no como error grave) y
+    los `freno`/`pausa_privados` que queden de instalaciones viejas se muestran sin romper nada, marcados como antiguos."""
+    ahora = iso(datetime.now(UTC))
+    with conn:
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('aviso_tiktok', 'demasiado_rapido: x', ?)", (ahora,))
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('freno', 'demasiado_rapido: espera hasta "
+                     "2026-11-20T10:00:00+00:00 · nivel previo 2', ?)", (ahora,))
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('pausa_privados', 'Aviso 1: Pausa de 1 h', ?)", (ahora,))
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('pausa_privados_fin', 'llegó', ?)", (ahora,))
+    tiktok = dueno.get("/admin?ver=tiktok").text
+    assert "TikTok mostró un aviso; el bot siguió trabajando" in tiktok
+    assert "Freno por aviso de TikTok (antiguo)" in tiktok and "Pausa de mensajes privados (antigua)" in tiktok
+    assert "errores o avisos graves" not in dueno.get("/admin").text and "error o aviso grave" not in dueno.get("/admin").text
+    assert "TikTok mostró un aviso" not in dueno.get("/admin?nivel=critico").text
+    salud = dueno.get("/admin?ver=salud").text
+    assert "Pausa de privados" not in salud and "Frenado hasta" not in salud
+    assert dueno.get("/admin?ver=linea").status_code == 200 and dueno.get("/admin/linea.csv").status_code == 200
+
+
 def test_errores_agrupa_los_del_bot_y_los_de_los_logs(conn, dueno):
     logs = config.carpeta_datos() / "logs"
     logs.mkdir(parents=True, exist_ok=True)

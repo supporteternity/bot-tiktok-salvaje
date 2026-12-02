@@ -28,12 +28,17 @@ def test_config_por_defecto(datos):
     assert config.leer(conn, "modo_publica") == "todos"  # D43
     assert config.leer(conn, "orden_cola") == "llegada"  # auditoría 29 nov #5: por orden de llegada (CLAUDE.md)
     assert config.leer(conn, "modo_prueba") is True
-    assert config.leer(conn, "nivel_ritmo") == 3
-    assert config.leer(conn, "descanso_cada") == [12, 20]
+    assert config.leer(conn, "nivel_ritmo") == 4  # 1 dic: 300+ personas al día
+    assert config.leer(conn, "descanso_cada") == [50, 50]  # 1 dic: personas, no acciones
+    assert config.leer(conn, "descanso_duracion_min") == [10, 10]
+    assert config.leer(conn, "descanso_diario_horas") == 5
+    assert config.leer(conn, "descanso_diario_inicio") == ["01:00", "02:00"]
+    assert config.leer(conn, "tope_dm_dia") == 300
+    assert config.leer(conn, "ritmo_1dic") is True
     assert config.leer(conn, "inicio_desde")  # fecha de instalación
     assert set(config.DEFAULTS) <= {f["clave"] for f in conn.execute("SELECT clave FROM config")}
     estado = conn.execute("SELECT * FROM estado_bot").fetchone()
-    assert estado["id"] == 1 and estado["nivel_ritmo"] == 3
+    assert estado["id"] == 1 and estado["nivel_ritmo"] == 4
 
 
 def test_preparar_dos_veces_no_pisa_nada(datos):

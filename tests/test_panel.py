@@ -304,13 +304,17 @@ def test_velocidad_desde_inicio(cliente, conn):
     cliente.post("/velocidad", data={"nivel": "6", "acepto_riesgo": "1"})
     assert config.leer(conn, "nivel_ritmo") == 6
     assert "Cada ~40 s" in cliente.get("/").text
-    # máximo de mensajes al día: 100 recomendado; más pide «Entiendo el riesgo»
-    assert config.leer(conn, "tope_dm_dia") == 100
-    r = cliente.post("/velocidad", data={"nivel": "3", "tope_dm_dia": "250"}, follow_redirects=False)
-    assert "velocidad=riesgo" in r.headers["location"] and config.leer(conn, "tope_dm_dia") == 100
+    # máximo de mensajes al día: 300 recomendado (1 dic); más pide «Entiendo el riesgo»
+    assert config.leer(conn, "tope_dm_dia") == 300
+    r = cliente.post("/velocidad", data={"nivel": "3", "tope_dm_dia": "400"}, follow_redirects=False)
+    assert "velocidad=riesgo" in r.headers["location"] and config.leer(conn, "tope_dm_dia") == 300
     cliente.post("/velocidad", data={"nivel": "3", "tope_dm_dia": "60"})
     assert config.leer(conn, "tope_dm_dia") == 60 and config.leer(conn, "nivel_ritmo") == 3
     assert "<strong>60 + 100</strong>" in cliente.get("/").text
+    # 1 dic: lo de por defecto (nivel 4, 300 al día) se guarda sin «Entiendo el riesgo»
+    r = cliente.post("/velocidad", data={"nivel": "4", "tope_dm_dia": "300"}, follow_redirects=False)
+    assert "velocidad=ok" in r.headers["location"]
+    assert config.leer(conn, "tope_dm_dia") == 300 and config.leer(conn, "nivel_ritmo") == 4
 
 
 def test_sin_senal_del_bot_en_10_min_avisa_que_no_responde(cliente, conn):
@@ -477,18 +481,48 @@ def test_panel_explica_que_chrome_no_solto_el_perfil(cliente, conn, monkeypatch,
     assert "No se pudo desconectar" in html and "sigue conectada" in html
 
 
-def test_soporte_quita_un_freno_falso_con_su_clave(cliente, conn):
-    from bot.freno import Freno
+def test_base_vieja_con_modo_frenado_se_ve_trabajando_y_no_hay_boton_de_quitar_el_freno(cliente, conn):
+    """1 dic (decisión del usuario): el bot ya no se frena (ni avisos de TikTok, ni errores, ni cuenta de empresa). Una
+    base vieja con modo «frenado» se ve como «Trabajando» (el bot la pasa a activo al arrancar) y el panel no promete
+    pausas que ya no existen."""
+    from datetime import UTC, datetime
+    ahora_real = datetime.now(UTC)
+    with conn:
+        conn.execute("UPDATE estado_bot SET modo = 'frenado', frenado_hasta = ?, mensaje = 'Pausa de 30 min por errores "
+                     "seguidos', ultimo_latido = ? WHERE id = 1", (iso(ahora_real + timedelta(minutes=30)), iso(ahora_real)))
+    html = cliente.get("/").text
+    assert "Trabajando" in html
+    assert "Pausa corta por errores" not in html and "Sigue solo a las" not in html and "30 minutos" not in html
+    assert "Frenado por TikTok" not in html and "Quitar el freno" not in html and "/quitar-freno" not in html
+    assert cliente.post("/quitar-freno", data={"clave_soporte": "x"}, follow_redirects=False).status_code in (404, 405)
+    assert "Si TikTok avisa" not in html
+    assert "pausa corta por errores" not in cliente.get("/registro").text
 
-    config.guardar_secretos({"SOPORTE_CLAVE": config.resumen_clave("soporte123")})
-    Freno(conn).aviso("demasiado_rapido", "Ventana desconocida", None, AHORA)
-    assert "Quitar el freno" in cliente.get("/").text
-    r = cliente.post("/quitar-freno", data={"clave_soporte": "mala"}, follow_redirects=False)
-    assert r.status_code == 303 and "clave" in r.headers["location"]
-    assert conn.execute("SELECT modo FROM estado_bot").fetchone()[0] == "frenado"
-    assert "no es correcta" in cliente.get(r.headers["location"]).text
-    cliente.post("/quitar-freno", data={"clave_soporte": "soporte123"})
-    assert conn.execute("SELECT modo FROM estado_bot").fetchone()[0] == "activo"
+
+def test_inicio_usa_las_cuentas_del_bot(cliente, conn):
+    """1 dic: «20 comentarios en ~X», «Todas atendidas en ~X» y el máximo real salen de bot/ritmo.py."""
+    from bot import ritmo
+    config.guardar(conn, "nivel_ritmo", 1)
+    config.guardar(conn, "modo_publica", "todos")
+    for i in range(30):
+        meter_comentario(conn, f"n{i}", f"persona{i}", hace_min=5)
+    cfg = config.leer_todo(conn)
+    cola = conn.execute("SELECT COUNT(*) FROM comentarios WHERE estado IN ('en_cola', 'dm_enviando', 'error')").fetchone()[0]
+    html = cliente.get("/").text
+    assert f"en {ritmo.resumen_velocidad(cfg)['veinte']}" in html
+    assert f"Todas atendidas en <strong>{ritmo.texto_duracion(ritmo.estimar_horas(cfg, cola) * 3600)}</strong>" in html
+    assert "a esta velocidad, unos 60" in html  # nivel 1 con privado + pública: 120 acciones al día = 60 personas
+    assert "cada ~7,5 min" in html
+
+
+def test_ajustes_intentos_del_privado_antes_de_la_publica(cliente, conn):
+    assert 'name="intentos_dm_antes_de_publica" value="3"' in cliente.get("/ajustes").text
+    form = {"intentos_dm_antes_de_publica": "5", "modo_publica": config.leer(conn, "modo_publica")}
+    assert cliente.post("/ajustes", data=form).status_code == 200
+    assert config.leer(conn, "intentos_dm_antes_de_publica") == 5
+    r = cliente.post("/ajustes", data={**form, "intentos_dm_antes_de_publica": "6"})
+    assert r.status_code == 400 and "entre 1 y 5" in r.text
+    assert config.leer(conn, "intentos_dm_antes_de_publica") == 5
 
 
 def test_textos_recomienda_3_versiones(cliente):
@@ -655,19 +689,16 @@ def test_salir_desde_otra_web_no_hace_nada(cliente):
     assert cliente.get("/", follow_redirects=False).status_code == 200
 
 
-def test_inicio_avisa_si_los_privados_estan_en_pausa(cliente, conn):
+def test_inicio_ya_no_habla_de_pausa_de_privados(cliente, conn):
+    """1 dic: desaparece la pausa de privados por escalones. Aunque no lleguen 10 privados seguidos, Inicio y el
+    Registro no anuncian ninguna pausa."""
     from datetime import UTC, datetime
-    assert "Mensajes privados en pausa" not in cliente.get("/").text
     with conn:
-        for i in range(9):
+        for i in range(10):
             conn.execute("INSERT INTO acciones (tipo, comentario_id, resultado, hecho_en) VALUES ('dm', ?, 'dudoso', ?)",
                          (f"x{i}", iso(datetime.now(UTC))))
-    assert "Mensajes privados en pausa" not in cliente.get("/").text  # 9 seguidos todavía no
-    with conn:
-        conn.execute("INSERT INTO acciones (tipo, comentario_id, resultado, hecho_en) VALUES ('dm', 'x9', 'dudoso', ?)",
-                     (iso(datetime.now(UTC)),))
-    texto = cliente.get("/").text
-    assert "Mensajes privados en pausa hasta" in texto and "aviso 1: pausa de 1 h" in texto
+    assert "Mensajes privados en pausa" not in cliente.get("/").text
+    assert "no está dejando pasar los mensajes privados" not in cliente.get("/registro?pedido=ana").text
 
 
 def test_inicio_avisa_si_no_salen_los_correos_de_aviso_hasta_que_vuelven_a_salir(cliente, conn):
@@ -768,8 +799,11 @@ def test_a_un_comentario_ofensivo_no_se_le_ofrece_comentar_en_publico(cliente, c
     assert conn.execute("SELECT COUNT(*) FROM envios WHERE tipo = 'publica_manual'").fetchone()[0] == 0
 
 
-def test_necesitan_atencion_reune_a_quien_el_bot_no_pudo_escribir(cliente, conn):
+def test_necesitan_atencion_reune_a_quien_el_bot_no_pudo_escribir(cliente, conn, monkeypatch):
     """Pedido del usuario (27 nov): un apartado para ver de un vistazo a quién no le llegó el privado y actuar."""
+    # 1 dic: «Necesitan atención» mira los últimos 7 días desde la hora del panel. Los comentarios de prueba son del
+    # 24 nov (AHORA): con el reloj real, desde el 1 dic quedaban fuera y el test fallaba. Reloj fijo, como los datos.
+    monkeypatch.setattr("panel.app.ahora", lambda: AHORA + timedelta(hours=1))
     _no_le_llego(conn)  # linda: TikTok no dejó pasar el privado
     meter_comentario(conn, "c10", "cerrada", estado="completado_cerrado")
     meter_comentario(conn, "c11", "bien", estado="completado")
@@ -784,8 +818,11 @@ def test_necesitan_atencion_reune_a_quien_el_bot_no_pudo_escribir(cliente, conn)
     assert 'href="/registro?estado=atender"' in inicio
 
 
-def test_necesitan_atencion_muestra_a_cada_persona_una_sola_vez_con_su_ultimo_comentario(cliente, conn):
+def test_necesitan_atencion_muestra_a_cada_persona_una_sola_vez_con_su_ultimo_comentario(cliente, conn, monkeypatch):
     """Con datos reales (27 nov) @persona.dos salía 6 veces: para actuar rápido, un renglón por persona."""
+    # 1 dic: «Necesitan atención» mira los últimos 7 días desde la hora del panel. Los comentarios de prueba son del
+    # 24 nov (AHORA): con el reloj real, desde el 1 dic quedaban fuera y el test fallaba. Reloj fijo, como los datos.
+    monkeypatch.setattr("panel.app.ahora", lambda: AHORA + timedelta(hours=1))
     meter_comentario(conn, "viejo", "linda", texto="comentario viejo", estado="completado_cerrado", hace_min=300)
     meter_comentario(conn, "nuevo", "linda", texto="comentario nuevo", estado="saltado_contactado", hace_min=5)
     with conn:

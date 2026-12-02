@@ -1,8 +1,10 @@
 """Alertas por email (PLAN-OFICIAL §8). Datos SMTP solo en `.env`; destinatarios en `emails_alerta`.
 
-- enviar_alerta: frenos (§7.3) y "necesita a una persona". La misma alerta no se repite antes de 1 h.
+- enviar_alerta: lo que devuelve el freno (§7.3; 1 dic: paradas que necesitan a una persona y correos informativos
+  de avisos de TikTok, cuenta de empresa o errores seguidos) y "necesita a una persona". La misma alerta no se repite
+  antes de 1 h.
 - revisar_cola: cola > `cola_alerta` (máx. 1 email cada 12 h).
-- revisar_latido: el bot no da señales hace > 15 min sin estar frenado ni descansando (lo llama el panel).
+- revisar_latido: el bot no da señales hace > 15 min, esté en el modo que esté salvo apagado (lo llama el panel).
 - revisar_resumen: resumen diario a las 09:00 de Utah, una vez al día (lo llama el panel).
 - revisar_fallos_repetidos (D68): el MISMO fallo 5 veces en 24 h → aviso a soporte (TikTok pudo cambiar esa página).
 - revisar_cuelgues (D68): el bot se reinició solo por cuelgue 3 veces en 24 h → aviso a soporte.
@@ -221,7 +223,7 @@ def _enviar_registrado(conn: sqlite3.Connection, clave: str, tipo_evento: str, a
 
 
 def enviar_alerta(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime) -> bool:
-    """Alerta de freno o de "necesita a una persona". La misma (mismo asunto) no se repite antes de 1 h.
+    """Alerta del freno o de "necesita a una persona". La misma (mismo asunto) no se repite antes de 1 h.
     Si una de "necesita a una persona" no sale (sin internet, el correo falló hace poco…), queda pendiente y el panel
     la reintenta cada minuto (`reintentar_pendientes`): el bot está parado y es la única forma de que alguien lo sepa."""
     clave = f"{alerta.tipo}|{alerta.asunto}"
@@ -294,7 +296,8 @@ def revisar_cola(conn: sqlite3.Connection, ahora: datetime) -> bool:
 
 def revisar_latido(conn: sqlite3.Connection, ahora: datetime) -> bool:
     e = conn.execute("SELECT modo, ultimo_latido FROM estado_bot WHERE id = 1").fetchone()
-    # Frenado o descansando el bot sigue dando señales cada minuto: si dejan de llegar, también hay que avisar.
+    # Parado (captcha, sesión, sin internet), en pausa o descansando el bot sigue dando señales cada minuto: si dejan
+    # de llegar, también hay que avisar (1 dic: ya no hay pausas por avisos ni por errores; esto no cambia).
     # Apagado desde el panel no: la computadora puede dormir a propósito y al despertar el latido es viejo.
     if e is None or e["modo"] == "apagado" or config.leer(conn, "apagado"):
         return False
@@ -417,8 +420,9 @@ def huella_fallo(detalle: str | None) -> str:
 
 def revisar_fallos_repetidos(conn: sqlite3.Connection, ahora: datetime) -> bool:
     """D68 (mejora 3 de ANALISIS-REPO). Un fallo suelto es normal (una página lenta); el mismo fallo varias veces
-    suele ser que TikTok cambió esa página. Se avisa a soporte en cuanto se repite, sin esperar a que el freno pare
-    al bot, con la frase del fallo y la última captura. Cada fallo distinto, como mucho un correo al día."""
+    suele ser que TikTok cambió esa página. Se avisa a soporte en cuanto se repite (1 dic: los errores ya no paran al
+    bot, así que este correo es lo que lo hace visible), con la frase del fallo y la última captura. Cada fallo
+    distinto, como mucho un correo al día."""
     filas = conn.execute("SELECT detalle, captura, creado_en FROM eventos WHERE tipo = 'error' AND creado_en > ? "
                          "ORDER BY id", (iso(ahora - VENTANA_REPETIDOS),)).fetchall()
     grupos: dict[str, list] = {}
@@ -436,8 +440,8 @@ def revisar_fallos_repetidos(conn: sqlite3.Connection, ahora: datetime) -> bool:
             redaccion.asunto(redaccion.REVISAR, f"El mismo fallo se repitió {len(veces)} veces: avisa a soporte"),
             f"En las últimas 24 horas el bot tuvo {len(veces)} veces el mismo fallo:\n\n"
             f"«{primera_linea(ultima['detalle'])}»\n\n"
-            "El bot sigue trabajando (si los fallos siguen, se pausa solo), pero que se repita suele querer decir que "
-            "TikTok cambió algo en esa página y hay que ajustar el bot.\n\n"
+            "El bot sigue trabajando (no se para por errores: lo vuelve a intentar más tarde), pero que se repita suele "
+            "querer decir que TikTok cambió algo en esa página y hay que ajustar el bot.\n\n"
             "Qué tienes que hacer: reenvía este correo a soporte."
             + ("\n\nVa adjunta una captura de la última vez." if captura else "")
             + redaccion.tecnico(f"{huella} · veces (hora de Utah): {cuando} · último: {(ultima['detalle'] or '')[:600]}"),

@@ -13,11 +13,10 @@
 </div>
 
 {% set s = salud %}
-{% if s.sin_latido or s.errores_24h or s.pausa_privados or s.poco_disco %}
+{% if s.sin_latido or s.errores_24h or s.poco_disco %}
 <div class="aviso aviso-ambar" role="status">{{ c.icono('alerta') }}<div><h2>Para revisar</h2><p>
   {% if s.sin_latido %}El bot no da señales de vida desde hace {{ s.latido_hace }}. {% endif %}
   {% if s.errores_24h %}{{ s.errores_24h }} {{ 'error o aviso grave' if s.errores_24h == 1 else 'errores o avisos graves' }} en las últimas 24 h (ver <a href="/admin?ver=errores">Errores y fallos</a>). {% endif %}
-  {% if s.pausa_privados %}Mensajes privados en pausa hasta {{ s.pausa_privados.hasta.isoformat() | local }} (aviso {{ s.pausa_privados.nivel }}). {% endif %}
   {% if s.poco_disco %}Queda poco disco: {{ s.disco }}.{% endif %}
 </p></div></div>
 {% endif %}
@@ -99,7 +98,7 @@
 
 {% elif ver == 'tiktok' %}
 <div class="tarjeta tarjeta-tabla">
-  <div class="tabla-cabeza"><h2>Avisos de TikTok</h2><p class="tenue pequena">Frenos, captchas, sesión, rechazos, privados que no llegan y pausas de privados (1 h → 4 h → 24 h).</p></div>
+  <div class="tabla-cabeza"><h2>Avisos de TikTok</h2><p class="tenue pequena">Captchas, verificaciones, sesión, rechazos y privados que no llegan. Los avisos de TikTok (demasiado rápido, restringido, ventanas que el bot no conoce) son informativos: el bot sigue trabajando. Los «frenos» y «pausas de privados» que aparezcan son antiguos.</p></div>
   {% if avisos %}
   <table role="table">
     <thead role="rowgroup"><tr role="row"><th scope="col">Cuándo</th><th scope="col">Qué</th><th scope="col">Nivel</th><th scope="col">Detalle</th></tr></thead>
@@ -117,8 +116,6 @@
   <dl class="salud" style="margin-top: 12px">
     <div><dt>Estado del bot</dt><dd>{{ s.modo }}{% if s.mensaje %} · <span class="tenue">{{ s.mensaje }}</span>{% endif %}</dd></div>
     <div class="{{ 'mal' if s.sin_latido }}"><dt>Última señal de vida</dt><dd>hace {{ s.latido_hace }} ({{ s.latido | local }})</dd></div>
-    <div><dt>Frenado hasta</dt><dd>{{ s.frenado_hasta | local }}</dd></div>
-    <div class="{{ 'mal' if s.pausa_privados }}"><dt>Pausa de privados</dt><dd>{% if s.pausa_privados %}hasta {{ s.pausa_privados.hasta.isoformat() | local }} (aviso {{ s.pausa_privados.nivel }}){% else %}no{% endif %}</dd></div>
     <div><dt>Cola</dt><dd>{{ s.cola }} esperando</dd></div>
     <div><dt>Últimas 24 h</dt><dd>{{ s.dm_24h }} privados · {{ s.acciones_24h }} acciones</dd></div>
     <div class="{{ 'mal' if s.errores_24h }}"><dt>Errores graves (24 h)</dt><dd>{{ s.errores_24h }}</dd></div>

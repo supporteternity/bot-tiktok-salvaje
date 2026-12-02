@@ -17,7 +17,6 @@ from __future__ import annotations
 import sqlite3
 import unicodedata
 import re
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from bot import config, db
@@ -70,82 +69,23 @@ NO_ENTREGADO = "dm_no_entregado"  # TikTok no dejó pasar su privado (D47)
 # Con estos resultados la persona sí recibió (o ya tenía) nuestro mensaje privado: se le puede volver a escribir.
 LE_LLEGO = ("dm_enviado", "ya_hablado", "bienvenida")
 
-# Freno de privados (27 nov). Visto con TikTok real (26 nov): tras varios privados rechazados («no se envió para
-# proteger nuestra comunidad»), TikTok siguió rechazando todos los siguientes, y cada intento alargaba el castigo.
-# Si los últimos NO_LLEGAN_SEGUIDOS privados a gente que comentó no llegaron, no se intenta ninguno durante un
-# tiempo (contado desde el último): se contesta solo en público y, si la persona escribe, recibe el enlace
-# en esa conversación (D47).
-# 29 nov (decisión del usuario): el primer aviso salta con 10 seguidos (antes 3) y las pausas suben por escalones:
-# 1.er aviso 1 h, 2.º 4 h, 3.º y siguientes 24 h. Pasada una pausa se prueba UN privado: si tampoco llega, es otro
-# aviso (sube un escalón sin esperar a 10, porque cada intento rechazado alarga el castigo). Cuando un privado llega,
-# la escalera vuelve a empezar. Un rechazo 7195 es un aviso al primero, en el escalón que toque.
-NO_LLEGAN_SEGUIDOS = 10
-PAUSAS_PRIVADOS = (timedelta(hours=1), timedelta(hours=4), timedelta(hours=24))
+# Pausa de privados por escalones (27–29 nov: 1 h / 4 h / 24 h tras 10 privados seguidos que no llegaban o un rechazo
+# 7195): ELIMINADA el 1 dic (decisión del usuario, aceptada por el cliente). El bot sigue intentando privados siempre;
+# cada uno que no llega se sigue apuntando (estado del comentario y evento `privado_no_llego` / `privado_rechazado`).
 
-
-# Un privado nuestro que llegó a quien no había escrito (de un comentario, a mano o de bienvenida): con él la escalera
-# de pausas vuelve a empezar. Antes solo contaban los de comentarios (auditoría 29 nov #30).
+# Un privado nuestro que llegó a quien no había escrito (de un comentario, a mano o de bienvenida): desde él se cuentan
+# los que no llegaron seguidos (para el registro).
 LLEGO = "tipo IN ('dm', 'bienvenida') AND resultado = 'ok'"
 
 
-@dataclass(frozen=True)
-class PausaPrivados:
-    hasta: datetime
-    nivel: int  # 1, 2, 3… (aviso n.º desde el último privado que llegó)
-    duracion: timedelta
-    rechazo: bool  # la disparó un rechazo 7195 (si no, privados que no llegaron)
+def pausa_privados(conn: sqlite3.Connection, ahora: datetime) -> None:
+    """1 dic: ya no hay pausa de privados; siempre None. Se mantiene porque el panel aún la importa."""
+    return None
 
 
-def duracion_pausa(nivel: int) -> timedelta:
-    return PAUSAS_PRIVADOS[min(nivel, len(PAUSAS_PRIVADOS)) - 1]
-
-
-def texto_duracion(d: timedelta) -> str:
-    return f"{int(d.total_seconds() // 3600)} h"
-
-
-def ultima_pausa_privados(conn: sqlite3.Connection) -> PausaPrivados | None:
-    """La última pausa desde el último privado que llegó (vigente o ya pasada); None si no hubo ninguna.
-
-    Se recorre lo que pasó después de ese privado (de un comentario, a mano o de bienvenida, #30): privados a quien comentó que no llegaron («dudoso», o «aviso»
-    de la versión D65) y rechazos 7195 (eventos `privado_rechazado`). Los mensajes a mano y las respuestas en la
-    conversación (sin comentario) no cuentan."""
-    ok = conn.execute(f"SELECT id, hecho_en FROM acciones WHERE {LLEGO} ORDER BY id DESC LIMIT 1").fetchone()
-    desde_id, desde = (ok[0], ok[1]) if ok else (0, "")
-    rechazos = [f[0] for f in conn.execute(
-        "SELECT creado_en FROM eventos WHERE tipo = 'privado_rechazado' AND creado_en > ? ORDER BY id", (desde,))]
-    # El rechazo también deja su acción «dudoso» con la misma hora: se cuenta una vez, como rechazo.
-    sueltos = list(rechazos)
-    linea = [(_fecha(t), True) for t in rechazos]
-    for (t,) in conn.execute("SELECT hecho_en FROM acciones WHERE tipo = 'dm' AND comentario_id IS NOT NULL "
-                             "AND resultado IN ('dudoso', 'aviso') AND id > ? ORDER BY id", (desde_id,)):
-        if t in sueltos:
-            sueltos.remove(t)
-            continue
-        linea.append((_fecha(t), False))
-    linea.sort(key=lambda x: x[0])
-    pausa, seguidos = None, 0
-    for momento, rechazo in linea:
-        if pausa and momento < pausa.hasta:
-            continue  # durante una pausa no se intentan (no debería haber nada)
-        seguidos += 1
-        if rechazo or pausa or seguidos >= NO_LLEGAN_SEGUIDOS:
-            nivel = pausa.nivel + 1 if pausa else 1
-            d = duracion_pausa(nivel)
-            pausa, seguidos = PausaPrivados(momento + d, nivel, d, rechazo), 0
-    return pausa
-
-
-def pausa_privados(conn: sqlite3.Connection, ahora: datetime) -> PausaPrivados | None:
-    """La pausa de privados vigente ahora (None = se pueden intentar)."""
-    pausa = ultima_pausa_privados(conn)
-    return pausa if pausa and ahora < pausa.hasta else None
-
-
-def privados_en_pausa(conn: sqlite3.Connection, ahora: datetime) -> datetime | None:
-    """Hasta cuándo no se intentan privados a quien comenta (None = se pueden intentar)."""
-    pausa = pausa_privados(conn, ahora)
-    return pausa.hasta if pausa else None
+def privados_en_pausa(conn: sqlite3.Connection, ahora: datetime) -> None:
+    """1 dic: ya no hay pausa de privados; siempre None. Se mantiene porque el panel aún la importa."""
+    return None
 
 
 def privados_seguidos_sin_llegar(conn: sqlite3.Connection) -> int:
