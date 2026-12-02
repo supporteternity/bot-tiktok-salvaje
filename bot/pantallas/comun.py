@@ -73,18 +73,25 @@ def normalizar(texto: str) -> str:
 
 def teclear(ctx: Contexto, campo: Locator, texto: str) -> None:
     """Escribe con el teclado (no con el portapapeles), carácter a carácter a ritmo humano.
-    Los saltos de línea van con Mayús+Intro (Intro solo enviaría)."""
+    Nunca se pulsa Intro: los saltos de línea se escriben como un espacio (ver abajo)."""
     campo.click()
     pagina = ctx.pagina
-    # Un CR tecleado es Intro: mandaría el mensaje a medias (el panel los guardaba con CR+LF, como los manda el
-    # navegador). Todo salto de línea se teclea con Mayús+Intro.
-    texto = texto.replace("\r\n", "\n").replace("\r", "\n")
-    for i, linea in enumerate(texto.split("\n")):
-        if i:
-            pagina.keyboard.press("Shift+Enter")
-        for caracter in linea:
-            pagina.keyboard.type(caracter)
-            pagina.wait_for_timeout(ctx.rng.uniform(*ctx.tecleo_ms))
+    # 1 dic (cliente): en el chat de TikTok Mayús+Intro también ENVÍA. Con un texto de dos párrafos salía el primero
+    # suelto (una vez por intento) y en el cuadro quedaba solo el enlace. Cada salto de línea (y los blancos que lo
+    # rodean) se escribe como un espacio: el mensaje sale entero, en un solo bloque.
+    texto = re.sub(r"[ \t]*[\r\n]+[ \t]*", " ", texto).strip()
+    for caracter in texto:
+        pagina.keyboard.type(caracter)
+        pagina.wait_for_timeout(ctx.rng.uniform(*ctx.tecleo_ms))
+
+
+def acercar(loc: Locator) -> None:
+    """Lleva un elemento a la vista para que la lista cargue más. Es solo una ayuda (luego va la rueda del ratón): si
+    la lista se redibujó y el elemento ya no está («not attached to the DOM», 1 dic), se sigue sin él."""
+    try:
+        loc.scroll_into_view_if_needed(timeout=3_000)
+    except Exception as e:  # noqa: BLE001 — Playwright: elemento quitado o sin asentarse
+        log.debug("No se pudo acercar el elemento: %s", e)
 
 
 def vaciar(ctx: Contexto, campo: Locator) -> None:

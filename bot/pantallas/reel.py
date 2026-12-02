@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from playwright.sync_api import Locator
 
 from bot.pantallas import AvisoTikTok, ResultadoFijado, ResultadoRespuesta
-from bot.pantallas.comun import Contexto, Escucha, escrito_bien, normalizar, teclear, vaciar
+from bot.pantallas.comun import Contexto, Escucha, acercar, escrito_bien, normalizar, teclear, vaciar
 from bot.selectores import (API_COMENTARIOS_REEL, API_PUBLICAR_COMENTARIO, JSON_AMBITO, JSON_REEL,
                             RE_JSON_REHIDRATACION, sel, url_reel)
 
@@ -136,7 +136,7 @@ def _buscar(ctx: Contexto, escucha: Escucha, reel_id: str, comentario_id: str, u
             return None
         todos = ctx.loc(sel("reel_comentario"))
         if todos.count():
-            todos.last.scroll_into_view_if_needed()
+            acercar(todos.last)
         ctx.pagina.mouse.wheel(0, 1200)
         ctx.pagina.wait_for_timeout(ctx.rng.uniform(800, 1600))
         ctx.revisar()
@@ -275,7 +275,7 @@ def leer_todos(ctx: Contexto, reel_id: str) -> tuple[list[ComentarioLeido], date
                 break
             todos = ctx.loc(sel("reel_comentario"))
             if todos.count():
-                todos.last.scroll_into_view_if_needed()
+                acercar(todos.last)
             ctx.pagina.mouse.wheel(0, 1200)
             ctx.revisar()
     if not hubo_datos and ctx.loc(sel("reel_comentario")).count():

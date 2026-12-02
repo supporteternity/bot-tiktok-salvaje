@@ -32,7 +32,8 @@ def test_un_salto_de_linea_del_panel_nunca_se_teclea_como_intro():
     ctx = SimpleNamespace(pagina=pagina, rng=random.Random(0), tecleo_ms=(0, 0))
     comun.teclear(ctx, SimpleNamespace(click=lambda: None), "Hola Ana\r\nMira esto\ry esto")
     assert "\r" not in teclas and "\n" not in teclas
-    assert teclas.count("Shift+Enter") == 2
+    assert not any(t.endswith("Enter") for t in teclas)  # 1 dic: Mayús+Intro también envía en TikTok
+    assert "".join(teclas) == "Hola Ana Mira esto y esto"
 
 
 def test_el_panel_guarda_los_textos_sin_retorno_de_carro(cliente, conn):  # noqa: F811

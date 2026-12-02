@@ -19,7 +19,7 @@ from collections.abc import Callable
 import logging
 
 from bot.pantallas import AvisoTikTok, ErrorPantalla, ResultadoRespuesta
-from bot.pantallas.comun import Contexto, Escucha, normalizar, teclear
+from bot.pantallas.comun import Contexto, Escucha, acercar, normalizar, teclear
 from bot.pantallas.reel import ComentarioLeido, es_lista_comentarios, leer_api_comentarios
 from bot.selectores import API_PUBLICAR_COMENTARIO, API_STUDIO_COMENTARIOS, URL_STUDIO_COMENTARIOS, sel
 
@@ -55,7 +55,7 @@ def leer_nuevos(ctx: Contexto, conocido: Callable[[str], bool], max_cargas: int 
                 break
             ultimo = ctx.loc(sel("studio_comentario"))
             if ultimo.count():
-                ultimo.last.scroll_into_view_if_needed()
+                acercar(ultimo.last)
             ctx.pagina.mouse.wheel(0, 1200)
             ctx.revisar()
     if not hubo_datos:
