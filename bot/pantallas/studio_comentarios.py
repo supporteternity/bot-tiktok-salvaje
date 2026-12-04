@@ -29,6 +29,9 @@ MAX_CARGAS = 30
 MAX_REPASO = 150  # repaso completo: ~1.500 comentarios como mucho
 PREFIJO = 40  # caracteres del comentario para reconocerlo en la página
 MAX_TRAS_VISTO = 6  # vueltas que se deja a la página para pintar un comentario que ya llegó por la API
+# 3 dic: vueltas seguidas sin que llegue ninguna tanda nueva de la API (la lista dejó de cargar) antes de dejarlo
+# para más tarde. Antes se bajaba 150 veces (~4 min) para nada y el fallo gastaba uno de los 3 intentos.
+MAX_SIN_DATOS = 25
 
 
 def leer_nuevos(ctx: Contexto, conocido: Callable[[str], bool], max_cargas: int = MAX_CARGAS) -> list[ComentarioLeido]:
@@ -81,6 +84,44 @@ def _bajar(ctx: Contexto) -> None:
     ctx.pagina.mouse.wheel(0, 1200)
 
 
+def _no_encontrado(ctx: Contexto, detalle: str) -> ErrorPantalla:
+    """3 dic: Studio no enseña el comentario (muy abajo en la lista, la lista no carga más o no lo pinta). No es un
+    fallo de la respuesta: el ejecutor lo reintenta más tarde sin gastar intentos y, si se repite, responde desde la
+    página del reel (`no_encontrado`)."""
+    err = ctx.error(detalle)
+    err.no_encontrado = True
+    return err
+
+
+def contar_respuestas(ctx: Contexto, comentario_id: str, max_cargas: int = MAX_REPASO) -> int | None:
+    """3 dic. Solo lee: cuántas respuestas tiene el comentario según la API de Studio (`replyCount`). None si no se
+    puede saber (no aparece en la lista o la API no trae el número). Sirve para reintentar una respuesta pública
+    «dudosa» solo si es seguro que NO se publicó (0 respuestas): nunca se publica dos veces."""
+    with Escucha(ctx.pagina, API_STUDIO_COMENTARIOS) as escucha:
+        ctx.ir(URL_STUDIO_COMENTARIOS)
+        if not ctx.aparece(ctx.loc(sel("studio_lista_comentarios")), ctx.carga_ms):
+            ctx.revisar()
+            raise ctx.error("No carga la lista de comentarios de TikTok Studio")
+        ctx.revisar()
+        hay_mas, sin_datos = True, 0
+        for _ in range(max_cargas):
+            ctx.pagina.wait_for_timeout(ctx.rng.uniform(900, 1600))
+            llegaron = False
+            for datos in escucha.nuevos_json():
+                lote, hay_mas_lote = leer_api_comentarios(datos)
+                if lote or es_lista_comentarios(datos):
+                    hay_mas, llegaron = hay_mas_lote, True
+                    for c in lote:
+                        if c.id == comentario_id:
+                            return c.respuestas
+            sin_datos = 0 if llegaron else sin_datos + 1
+            if not hay_mas or sin_datos > MAX_SIN_DATOS:
+                return None
+            _bajar(ctx)
+            ctx.revisar()
+    return None
+
+
 def _item(ctx: Contexto, usuario: str, texto: str):
     usuario = usuario.strip().lstrip("@")
     item = ctx.loc(sel("studio_comentario")).filter(has=ctx.pagina.locator(f'a[href$="/@{usuario}" i]'))
@@ -121,13 +162,15 @@ def _responder(ctx: Contexto, comentario_id: str, usuario: str, texto_comentario
         item = _item(ctx, usuario, texto_comentario)
         hay_mas = True
         tras_visto = 0
+        sin_datos = 0
         usuario_api = usuario
         for _ in range(MAX_REPASO):  # las respuestas pendientes pueden estar muy abajo en cuentas con mucho volumen
             ctx.pagina.wait_for_timeout(ctx.rng.uniform(900, 1600))
+            llegaron = False
             for datos in escucha.nuevos_json():
                 lote, hay_mas_lote = leer_api_comentarios(datos)
                 if lote or es_lista_comentarios(datos):
-                    hay_mas = hay_mas_lote
+                    hay_mas, llegaron = hay_mas_lote, True
                     for c in lote:
                         if c.id == comentario_id and not visto:
                             visto = True
@@ -157,12 +200,17 @@ def _responder(ctx: Contexto, comentario_id: str, usuario: str, texto_comentario
                         log.info("Comentario %s: se reconoce solo por @%s", comentario_id, usuario_api)
                         item = suyo
                         break
-                    raise ctx.error(f"No se encontró en Studio el comentario {comentario_id} "
-                                    f"(TikTok lo envía, pero la página no lo muestra)")
+                    raise _no_encontrado(ctx, f"No se encontró en Studio el comentario {comentario_id} "
+                                              f"(TikTok lo envía, pero la página no lo muestra)")
+            else:
+                sin_datos = 0 if llegaron else sin_datos + 1
+                if sin_datos > MAX_SIN_DATOS:
+                    raise _no_encontrado(ctx, f"No se encontró en Studio el comentario {comentario_id} "
+                                              f"(la lista dejó de cargar)")
             _bajar(ctx)
             ctx.revisar()
         else:
-            raise ctx.error(f"No se encontró en Studio el comentario {comentario_id}")
+            raise _no_encontrado(ctx, f"No se encontró en Studio el comentario {comentario_id}")
     item = item.first
     item.hover()
     boton = item.locator(sel("studio_comentario_responder").css)

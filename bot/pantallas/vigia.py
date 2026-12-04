@@ -144,8 +144,40 @@ def usuario_en_sesion(html: str) -> str | None:
     return user.get("uniqueId") if isinstance(user, dict) else None
 
 
-def analizar(html: str, url: str, cuenta: str = "") -> tuple[str, str] | None:
-    """(clase, detalle) si algo no es normal; None si la pantalla es normal."""
+def uid_en_sesion(html: str) -> str | None:
+    """Número interno de la cuenta con la sesión iniciada (`webapp.app-context.user.uid`). None si no se sabe."""
+    m = _REHIDRATACION.search(html)
+    if not m:
+        return None
+    try:
+        user = json.loads(m.group(1))[JSON_AMBITO].get(JSON_SESION, {}).get("user")
+    except (ValueError, KeyError, AttributeError):
+        return None
+    uid = str(user.get("uid") or "") if isinstance(user, dict) else ""
+    return uid if uid.isdigit() else None
+
+
+# Cookies con las que TikTok guarda la sesión iniciada en el navegador. Al cerrar la sesión, TikTok las borra.
+COOKIES_SESION = ("sessionid", "sessionid_ss", "sid_tt")
+SIN_CUENTA_EN_JSON = "La página no tiene ninguna cuenta con sesión iniciada"
+
+
+def hay_cookie_de_sesion(pagina) -> bool:
+    """¿Chrome sigue guardando la sesión de TikTok? False si no se puede saber (así manda lo que diga la página)."""
+    try:
+        cookies = pagina.context.cookies("https://www.tiktok.com")
+    except Exception:  # noqa: BLE001 — navegador de prueba sin cookies, o la pestaña está cambiando
+        return False
+    try:
+        return any(c.get("name") in COOKIES_SESION and c.get("value") for c in cookies)
+    except (AttributeError, TypeError):
+        return False
+
+
+def analizar(html: str, url: str, cuenta: str = "", json_sin_cuenta_es_cerrada: bool = True) -> tuple[str, str] | None:
+    """(clase, detalle) si algo no es normal; None si la pantalla es normal.
+    `json_sin_cuenta_es_cerrada=False`: una página con el JSON pero sin cuenta no cuenta como sesión cerrada (ver
+    `revisar`)."""
     if "/login" in url.split("?")[0]:
         return "sesion_cerrada", f"TikTok ha llevado al bot a la página de inicio de sesión ({url})"
     if urlparse(url).path.startswith(RUTA_CENTRO_EMPRESAS):
@@ -158,8 +190,8 @@ def analizar(html: str, url: str, cuenta: str = "") -> tuple[str, str] | None:
 
     tiene_json = _REHIDRATACION.search(html) is not None
     usuario = usuario_en_sesion(html)
-    if tiene_json and usuario is None:
-        return "sesion_cerrada", "La página no tiene ninguna cuenta con sesión iniciada"
+    if tiene_json and usuario is None and json_sin_cuenta_es_cerrada:
+        return "sesion_cerrada", SIN_CUENTA_EN_JSON
     if usuario and cuenta and usuario.casefold() != cuenta.strip().lstrip("@").casefold():
         return "sesion_cerrada", f"Hay otra cuenta iniciada (@{usuario}) en lugar de @{cuenta}"
 
@@ -197,6 +229,13 @@ def revisar(nav, cuenta: str) -> None:
         pagina.wait_for_timeout(1_500)
         html = pagina.content()
     resultado = analizar(html, pagina.url, cuenta)
+    if resultado == ("sesion_cerrada", SIN_CUENTA_EN_JSON) and hay_cookie_de_sesion(pagina):
+        # Auditoría 3 dic: dos «TikTok cerró la sesión» falsos en el registro del cliente (uno justo al volver internet);
+        # con «Reanudar» el bot siguió sin volver a entrar. Una página que llega a medias (o una de error) trae el JSON
+        # sin la cuenta y sin el botón de «Iniciar sesión». Si Chrome sigue guardando la sesión, no se para por eso:
+        # se mira el resto (captcha, avisos) y lo que falte en la página fallará como un error normal (se reintenta).
+        log.warning("La página no trae la cuenta, pero Chrome sigue con la sesión iniciada: no se para (%s)", pagina.url)
+        resultado = analizar(html, pagina.url, cuenta, json_sin_cuenta_es_cerrada=False)
     if resultado is None:
         return
     clase, detalle = resultado

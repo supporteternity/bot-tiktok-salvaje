@@ -18,14 +18,16 @@ import logging
 import mimetypes
 import re
 import smtplib
+import socket
 from email.utils import formataddr
 import sqlite3
 import ssl
+from time import monotonic as _reloj
 from datetime import UTC, datetime, time, timedelta
 from email.message import EmailMessage
 from pathlib import Path
 
-from bot import config, redaccion, ritmo
+from bot import config, red, redaccion, ritmo
 from bot.freno import Alerta
 from bot.ritmo import NIVELES, ZONA, _fecha, iso
 
@@ -39,6 +41,12 @@ HORA_RESUMEN = time(9, 0)
 # minuto: Gmail podía bloquear la cuenta). El fallo se apunta como «alerta_fallida», no como error del bot.
 ESPERA_TRAS_FALLO = timedelta(minutes=15)
 _ultimo_aviso_sin_correo: datetime | None = None
+# Auditoría 3 dic: correos que no salieron porque no había internet. Se reintentan (cada minuto, desde el panel) en
+# cuanto vuelve, durante como mucho este tiempo. `hay_internet` se puede cambiar en las pruebas.
+EN_ESPERA_MAX = timedelta(hours=24)
+hay_internet = red.hay_internet
+RED_VISTA_S = 50  # la respuesta de `hay_internet` se recuerda este tiempo (el panel prueba varios correos por minuto)
+_red_vista: tuple[float, bool] | None = None
 # Teléfonos (7 cifras o más, con espacios, guiones, paréntesis o «+»): fuera de bot.log (hallazgo 18).
 _TELEFONO = re.compile(r"\+?\d[\d\s().-]{5,}\d")
 _FECHA = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -210,6 +218,14 @@ def _enviar_registrado(conn: sqlite3.Connection, clave: str, tipo_evento: str, a
     try:
         ok = _enviar(asunto, cuerpo, config.leer(conn, "emails_alerta"), adjunto)
     except (OSError, smtplib.SMTPException, UnicodeError) as e:  # UnicodeError: auditoría 29 nov #16
+        if _sin_red(e):
+            # Auditoría 3 dic: 8 «No salió un correo de aviso … No se pudo conectar con el servidor de correo», todos
+            # durante cortes de internet (p. ej. la computadora al despertar, con el wifi aún sin conectar). No es un
+            # fallo del correo: no se apunta como error ni frena los demás correos 15 min; queda en espera y sale al
+            # volver internet (`reintentar_pendientes`, cada minuto desde el panel).
+            log.warning("Email «%s» en espera: no hay internet", sin_telefonos(asunto))
+            _en_espera(conn, clave, tipo_evento, asunto, cuerpo, adjunto, ahora)
+            return False
         log.error("Fallo al enviar email «%s»: %s", sin_telefonos(asunto), e)
         with conn:
             conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('alerta_fallida', ?, ?)",
@@ -220,6 +236,73 @@ def _enviar_registrado(conn: sqlite3.Connection, clave: str, tipo_evento: str, a
             conn.execute("INSERT INTO eventos (tipo, detalle, captura, creado_en) VALUES (?, ?, ?, ?)",
                          (tipo_evento, clave, adjunto, iso(ahora)))
     return ok
+
+
+def _sin_red(e: BaseException) -> bool:
+    """¿El correo no salió porque no hay internet? Solo errores de conexión (no de usuario o contraseña) y, además,
+    que de verdad no haya internet: con internet, un servidor mal escrito tiene que verse como error."""
+    if isinstance(e, smtplib.SMTPException) and not isinstance(e, (smtplib.SMTPConnectError,
+                                                                 smtplib.SMTPServerDisconnected)):
+        return False
+    if not isinstance(e, (OSError, socket.gaierror, smtplib.SMTPConnectError, smtplib.SMTPServerDisconnected)):
+        return False
+    global _red_vista
+    if _red_vista and _reloj() - _red_vista[0] < RED_VISTA_S:
+        return not _red_vista[1]
+    try:
+        hay = bool(hay_internet())
+    except Exception:  # noqa: BLE001 — si no se puede saber, como siempre (error)
+        return False
+    _red_vista = (_reloj(), hay)
+    return not hay
+
+
+def _en_espera(conn: sqlite3.Connection, clave: str, tipo_evento: str, asunto: str, cuerpo: str, adjunto: str | None,
+               ahora: datetime) -> None:
+    """Apunta el correo para cuando vuelva internet (uno por clave: el del latido se pide cada minuto)."""
+    ultima = _ultima(conn, clave)
+    hay = conn.execute("SELECT 1 FROM eventos WHERE tipo = 'correo_en_espera' AND creado_en > ? AND "
+                       "json_extract(detalle, '$.clave') = ? LIMIT 1",
+                       (iso(max(ultima, ahora - EN_ESPERA_MAX) if ultima else ahora - EN_ESPERA_MAX), clave)).fetchone()
+    datos = {"clave": clave, "tipo_evento": tipo_evento, "asunto": asunto, "cuerpo": cuerpo}
+    with conn:
+        if hay:
+            conn.execute("UPDATE eventos SET detalle = ?, captura = ? WHERE id = (SELECT MAX(id) FROM eventos WHERE "
+                         "tipo = 'correo_en_espera' AND json_extract(detalle, '$.clave') = ?)",
+                         (json.dumps(datos, ensure_ascii=False), adjunto, clave))
+        else:
+            conn.execute("INSERT INTO eventos (tipo, detalle, captura, creado_en) VALUES ('correo_en_espera', ?, ?, ?)",
+                         (json.dumps(datos, ensure_ascii=False), adjunto, iso(ahora)))
+
+
+def _sigue_valido(conn: sqlite3.Connection, clave: str, ahora: datetime) -> bool:
+    """Un correo en espera que ya no tiene sentido no sale: «no responde» cuando el bot ya vuelve a dar señales
+    (la computadora despertó: el bot avisará él mismo si estuvo mucho sin internet)."""
+    if clave == "sin_actividad":
+        e = conn.execute("SELECT modo, ultimo_latido FROM estado_bot WHERE id = 1").fetchone()
+        return bool(e and e["ultimo_latido"] and ahora - _fecha(e["ultimo_latido"]) > LATIDO_MAX)
+    return True
+
+
+def reintentar_en_espera(conn: sqlite3.Connection, ahora: datetime) -> bool:
+    """Auditoría 3 dic: los correos que no salieron por falta de internet, en cuanto vuelve (de las últimas 24 h)."""
+    filas = conn.execute("SELECT id, detalle, captura, creado_en FROM eventos WHERE tipo = 'correo_en_espera' AND "
+                         "creado_en > ? ORDER BY id", (iso(ahora - EN_ESPERA_MAX),)).fetchall()
+    enviado = False
+    for f in filas:
+        try:
+            datos = json.loads(f["detalle"])
+        except ValueError:
+            continue
+        clave = datos.get("clave") or ""
+        ultima = _ultima(conn, clave)
+        if (ultima and ultima >= _fecha(f["creado_en"])) or not _sigue_valido(conn, clave, ahora):
+            continue  # ya salió, o ya no hace falta
+        if not _enviar_registrado(conn, clave, datos.get("tipo_evento") or "alerta_email", datos["asunto"],
+                                  datos["cuerpo"], ahora, f["captura"]):
+            break  # sigue sin internet (o el correo falló hace poco): los demás, en el próximo minuto
+        enviado = True
+    return enviado
 
 
 def enviar_alerta(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime) -> bool:
@@ -427,6 +510,10 @@ def revisar_fallos_repetidos(conn: sqlite3.Connection, ahora: datetime) -> bool:
                          "ORDER BY id", (iso(ahora - VENTANA_REPETIDOS),)).fetchall()
     grupos: dict[str, list] = {}
     for f in filas:
+        if red.es_transitorio(f["detalle"]):
+            # Auditoría 3 dic: una página que cambió o tardó en cargar (a menudo con la red cortándose) no es «TikTok
+            # cambió algo»: no manda «avisa a soporte». Si pasa mucho seguido, el freno avisa de errores seguidos.
+            continue
         grupos.setdefault(huella_fallo(f["detalle"]), []).append(f)
     enviado = False
     for huella, veces in grupos.items():
@@ -492,7 +579,7 @@ def revisar_cuelgues(conn: sqlite3.Connection, ahora: datetime) -> bool:
 
 def vigilar_una_vez(conn: sqlite3.Connection, ahora: datetime) -> None:
     """Lo que el proceso del panel revisa cada minuto (si el bot se cae, el panel sigue avisando)."""
-    for revisar in (reintentar_pendientes, revisar_latido, revisar_cola, revisar_resumen, revisar_fallos_repetidos,
+    for revisar in (reintentar_pendientes, reintentar_en_espera, revisar_latido, revisar_cola, revisar_resumen, revisar_fallos_repetidos,
                     revisar_cuelgues, revisar_chats_sin_confirmar):
         try:
             revisar(conn, ahora)

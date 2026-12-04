@@ -179,7 +179,9 @@ def test_corte_del_bot_a_mitad_del_envio_no_repite_el_mensaje(mundo, conn):
     _, falso, bucle, _ = mundo
     meter_comentario(conn, "c1", "ana", estado="dm_enviando", user_id="7001")
     falso.personas["ana"].guardados.append("Hola de antes, mira https://academia.com/clase")
-    correr(bucle, AHORA, todos_terminados(conn))
+    # 3 dic: c1 no está en el TikTok simulado. Antes, «Studio no lo tiene» lo daba por borrado al momento; ahora se
+    # vuelve a mirar más tarde y en el reel antes de rendirse, así que se espera solo a que salga de «dm_enviando».
+    correr(bucle, AHORA, lambda: estados(conn)["c1"] != "dm_enviando")
     assert falso.enviados == [] and len(privados(falso)["7001"]) == 1
     assert estados(conn)["c1"] in ("completado", "resp_pendiente")
 

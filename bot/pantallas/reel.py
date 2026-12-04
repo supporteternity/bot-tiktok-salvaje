@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 
 from playwright.sync_api import Locator
 
-from bot.pantallas import AvisoTikTok, ResultadoFijado, ResultadoRespuesta
+from bot.pantallas import AvisoTikTok, ErrorPantalla, ResultadoFijado, ResultadoRespuesta
 from bot.pantallas.comun import Contexto, Escucha, acercar, escrito_bien, normalizar, teclear, vaciar
 from bot.selectores import (API_COMENTARIOS_REEL, API_PUBLICAR_COMENTARIO, JSON_AMBITO, JSON_REEL,
                             RE_JSON_REHIDRATACION, sel, url_reel)
@@ -40,6 +40,8 @@ class ComentarioLeido:
     reel_publicado: datetime | None = None  # Studio lo trae en item.createTime
     likes: int = 0  # «me gusta» del comentario (D42: orden como «Populares»)
     reel_descripcion: str | None = None  # texto del video (D41: de ahí sale la palabra clave)
+    # 3 dic: respuestas que tiene el comentario (Studio: replyCount; reel: reply_comment_total). None si no viene.
+    respuestas: int | None = None
 
 
 def _primero(d: dict, *claves: str):
@@ -61,6 +63,13 @@ def _entero(valor) -> int:
         return max(0, int(valor))
     except (ValueError, TypeError):
         return 0
+
+
+def _quiza_entero(valor) -> int | None:
+    try:
+        return max(0, int(valor)) if valor not in (None, "") else None
+    except (ValueError, TypeError):
+        return None
 
 
 def es_lista_comentarios(datos: dict) -> bool:
@@ -97,6 +106,8 @@ def leer_api_comentarios(datos: dict, reel_id: str | None = None) -> tuple[list[
             reel_publicado=_fecha_unix(_primero(item, "createTime", "create_time")),
             likes=_entero(_primero(c, "likeCount", "digg_count", "like_count")),
             reel_descripcion=_primero(item, "desc", "description") or None,
+            respuestas=_quiza_entero(next((c[k] for k in ("replyCount", "reply_comment_total", "reply_count")
+                                           if c.get(k) not in (None, "")), None)),
         ))
     return leidos, bool(_primero(datos, "has_more", "hasMore"))
 
@@ -140,7 +151,9 @@ def _buscar(ctx: Contexto, escucha: Escucha, reel_id: str, comentario_id: str, u
         ctx.pagina.mouse.wheel(0, 1200)
         ctx.pagina.wait_for_timeout(ctx.rng.uniform(800, 1600))
         ctx.revisar()
-    raise ctx.error(f"No se encontró el comentario {comentario_id} tras {MAX_CARGAS} cargas")
+    err = ctx.error(f"No se encontró el comentario {comentario_id} en el reel tras {MAX_CARGAS} cargas")
+    err.no_encontrado = True  # 3 dic: pasajero (se reintenta más tarde sin gastar intentos)
+    raise err
 
 
 def _publicar(ctx: Contexto, editor: Locator, texto: str) -> dict | None:
@@ -162,6 +175,45 @@ def _publicar(ctx: Contexto, editor: Locator, texto: str) -> dict | None:
 
 def responder(ctx: Contexto, reel_id: str, comentario_id: str, usuario: str, texto_comentario: str,
               texto: str, simulado: bool) -> ResultadoRespuesta:
+    """Responde en público desde la página del reel. 3 dic: es la vía de reserva cuando Studio no encuentra el
+    comentario. Como en Studio: un fallo ANTES de pulsar publicar lleva `sin_enviar` (se puede reintentar); uno
+    DESPUÉS lleva `tras_enviar` (pudo publicarse: el ejecutor no la vuelve a publicar)."""
+    try:
+        return _responder(ctx, reel_id, comentario_id, usuario, texto_comentario, texto, simulado)
+    except (ErrorPantalla, AvisoTikTok) as e:
+        if not getattr(e, "tras_enviar", False):
+            e.sin_enviar = True
+        raise
+    except Exception as e:  # noqa: BLE001 — Playwright antes de pulsar publicar (lo de después ya va marcado)
+        err = ErrorPantalla(f"Fallo antes de publicar la respuesta al comentario {comentario_id} en el reel: {e}")
+        err.sin_enviar = True
+        raise err from e
+
+
+def contar_respuestas(ctx: Contexto, reel_id: str, comentario_id: str) -> int | None:
+    """3 dic. Solo lee: cuántas respuestas tiene el comentario según la API del reel. None si no se puede saber."""
+    with Escucha(ctx.pagina, API_COMENTARIOS_REEL) as escucha:
+        _abrir_reel(ctx, reel_id)
+        hay_mas = True
+        for _ in range(MAX_CARGAS):
+            ctx.pagina.wait_for_timeout(ctx.rng.uniform(800, 1600))
+            for datos in escucha.nuevos_json():
+                lote, hay_mas = leer_api_comentarios(datos, reel_id)
+                for c in lote:
+                    if c.id == comentario_id:
+                        return c.respuestas
+            if not hay_mas:
+                return None
+            todos = ctx.loc(sel("reel_comentario"))
+            if todos.count():
+                acercar(todos.last)
+            ctx.pagina.mouse.wheel(0, 1200)
+            ctx.revisar()
+    return None
+
+
+def _responder(ctx: Contexto, reel_id: str, comentario_id: str, usuario: str, texto_comentario: str,
+               texto: str, simulado: bool) -> ResultadoRespuesta:
     with Escucha(ctx.pagina, API_COMENTARIOS_REEL) as escucha:
         _abrir_reel(ctx, reel_id)
         item = _buscar(ctx, escucha, reel_id, comentario_id, usuario, texto_comentario)
@@ -189,14 +241,23 @@ def responder(ctx: Contexto, reel_id: str, comentario_id: str, usuario: str, tex
         ctx.revisar()
         return "ok"
 
-    if _publicar(ctx, editor, texto) is not None:
-        return "ok"
-    # Plan B: ¿se ve la respuesta colgando del comentario?
-    respuesta = item.locator(sel("reel_comentario").css).filter(
-        has=ctx.pagina.locator(f'a[href$="/@{ctx.cuenta}" i]')).filter(has_text=normalizar(texto)[:PREFIJO])
-    if ctx.aparece(respuesta, 3_000):
-        return "ok"
-    raise ctx.error(f"No se pudo confirmar la respuesta al comentario {comentario_id}")
+    # Desde aquí ya se pulsa publicar: cualquier fallo lleva `tras_enviar` (pudo salir; nunca se publica otra vez).
+    try:
+        if _publicar(ctx, editor, texto) is not None:
+            return "ok"
+        # Plan B: ¿se ve la respuesta colgando del comentario?
+        respuesta = item.locator(sel("reel_comentario").css).filter(
+            has=ctx.pagina.locator(f'a[href$="/@{ctx.cuenta}" i]')).filter(has_text=normalizar(texto)[:PREFIJO])
+        if ctx.aparece(respuesta, 3_000):
+            return "ok"
+        err = ctx.error(f"No se pudo confirmar la respuesta al comentario {comentario_id} en el reel")
+    except (ErrorPantalla, AvisoTikTok) as e:
+        e.tras_enviar = True
+        raise
+    except Exception as e:  # noqa: BLE001
+        err = ErrorPantalla(f"Fallo al comprobar la respuesta al comentario {comentario_id} en el reel: {e}")
+    err.tras_enviar = True
+    raise err
 
 
 def publicar_fijado(ctx: Contexto, reel_id: str, texto: str, simulado: bool) -> ResultadoFijado:

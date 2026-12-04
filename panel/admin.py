@@ -62,6 +62,7 @@ EVENTOS: dict[str, tuple[str, str]] = {
     "chat_sin_confirmar": ("No se pudo confirmar el chat: se le invitó en público", "aviso"),
     "sin_internet": ("Sin internet", "aviso"),
     "falta_texto": ("Falta un texto", "aviso"),
+    "correo_en_espera": ("Correo en espera: sale al volver internet", "info"),
     "pausa_privados_fin": ("Los privados vuelven a llegar (antiguo)", "info"),
     "internet_vuelve": ("Vuelve internet", "info"),
     "reanudar": ("Reanudado", "info"),

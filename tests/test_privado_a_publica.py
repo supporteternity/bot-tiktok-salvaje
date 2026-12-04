@@ -167,9 +167,15 @@ def test_si_la_publica_tambien_falla_error_final_sin_frenar(con_fallos):
     meter_comentario(conn, "c1", "ana")
     t = intentar(ej, 3)
     assert estado(conn, "c1") == "alt_pendiente"
-    intentar(ej, 3, t)  # 1 dic: la respuesta pública, 3 intentos en total (antes 4)
+    # 3 dic: un aviso de TikTok en la respuesta pública es pasajero: se aplaza (15 min … 12 h) sin gastar intentos
+    # y, pasado ~1 día, se deja con un evento para el dueño.
+    for _ in range(9 * 24):
+        t += timedelta(minutes=10)
+        hasta_parar(ej, t)
     f = fila(conn, "c1")
-    assert f["estado"] == "error_final" and f["intentos"] == 3 and "demasiado_rapido" in f["ultimo_error"]
+    assert f["estado"] == "error_final" and f["intentos"] == 0 and "demasiado_rapido" in f["ultimo_error"]
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'error' AND detalle LIKE "
+                        "'%se queda sin respuesta pública%'").fetchone()[0] == 1
     assert modo(conn) == "activo"
     # y el bot sigue con los demás
     p.fallos.clear()

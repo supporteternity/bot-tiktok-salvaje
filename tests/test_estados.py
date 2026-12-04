@@ -453,7 +453,8 @@ def test_captcha_en_respuesta_pendiente_la_deja_pendiente_sin_contar_intento(ent
 
 
 def test_aviso_en_respuesta_pendiente_la_deja_pendiente_con_un_intento(entorno):
-    """1 dic: un aviso que no para cuenta un intento; la respuesta se reintenta cuando toque."""
+    """1 dic: un aviso que no para no detiene la respuesta: se reintenta cuando toque. 3 dic: ya no gasta uno de los 3
+    intentos (es pasajero): la respuesta se aplaza 15 min (`aplazos`)."""
     conn, p, r, ej = entorno
     p.perfiles["bea"] = InfoPerfil(existe=True, puede_mensaje=False)
     meter_comentario(conn, "c1", "bea")
@@ -461,12 +462,12 @@ def test_aviso_en_respuesta_pendiente_la_deja_pendiente_con_un_intento(entorno):
     p.fallo_en, p.fallo = "respuesta", AvisoTikTok("demasiado_rapido")
     ej.paso(AHORA)
     assert estado(conn, "c1") == "alt_pendiente"
-    assert conn.execute("SELECT intentos FROM comentarios WHERE id='c1'").fetchone()[0] == 1
+    assert conn.execute("SELECT intentos, aplazos FROM comentarios WHERE id='c1'").fetchone()[:] == (0, 1)
     assert conn.execute("SELECT modo FROM estado_bot").fetchone()[0] == "activo"
     p.fallo_en = None
-    hasta_parar(ej, AHORA + timedelta(minutes=5))
+    hasta_parar(ej, AHORA + timedelta(minutes=14))
     assert p.respuestas == []
-    hasta_parar(ej, AHORA + timedelta(minutes=10, seconds=1))
+    hasta_parar(ej, AHORA + timedelta(minutes=15, seconds=1))
     assert estado(conn, "c1") == "completado_cerrado" and len(p.respuestas) == 1
 
 

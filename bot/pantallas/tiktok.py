@@ -35,6 +35,12 @@ log = logging.getLogger("bot.pantallas.tiktok")
 REINTENTAR_LECTURA_EMPRESA_S = 6 * 3600  # cuenta de empresa: bandeja/seguidores bloqueados → otro intento a las 6 h
 
 
+def _navegando(e: Exception) -> bool:
+    """¿Es el error de Playwright de una página que está cambiando (no de una pestaña cerrada)?"""
+    texto = str(e).lower()
+    return "execution context was destroyed" in texto or "because of a navigation" in texto
+
+
 class NavegadorCerrado(BaseException):
     """La ventana de Chrome del bot se cerró. Hereda de BaseException a propósito: no es un error técnico
     más (el bucle no debe contarlo ni pausarse 30 min); el proceso termina y el servicio lo reabre."""
@@ -48,6 +54,7 @@ class PantallasTikTok:
         self.atajo = chat.Atajo()  # enlace directo al chat: se recuerda mientras el bot está abierto
         self.acepto_solicitud = False  # el último enviar_dm aceptó una solicitud de mensajes (auditoría 28 nov)
         self.ids_empresa: dict[str, str] = {}  # cuenta de empresa: @usuario → número interno (leído del perfil)
+        self._uid_cuenta: str | None = None  # número interno de la cuenta del bot (auditoría 3 dic)
         # Cuenta de empresa: lecturas (bandeja / seguidores) que TikTok no deja hacer → hasta cuándo no se reintentan.
         # Sin esto, cada 4–8 min se volvía a abrir la página, el vigía guardaba otra captura (~240 al día) y se
         # visitaba TikTok para nada (auditoría 30 nov, M1). El evento sale una vez por lectura y arranque.
@@ -67,12 +74,25 @@ class PantallasTikTok:
         Se le pregunta de verdad al navegador: mientras el bot duerme, Playwright no se entera del cierre y
         `is_closed()` seguiría diciendo que está abierta."""
         self._vivo()
-        try:
-            self.nav.pagina.evaluate("1")
-        except ErrorPlaywright as e:
-            if self.caida or self.nav.pagina.is_closed() or "crash" in str(e).lower():
-                raise NavegadorCerrado() from None
-            raise
+        for intento in range(2):
+            try:
+                self.nav.pagina.evaluate("1")
+                return
+            except ErrorPlaywright as e:
+                if self.caida or self.nav.pagina.is_closed() or "crash" in str(e).lower():
+                    raise NavegadorCerrado() from None
+                if not _navegando(e):
+                    raise
+                # Auditoría 3 dic: «Execution context was destroyed, most likely because of a navigation» (5 veces en el
+                # registro, ~20 s después de un «Page.goto: Timeout»): la página terminó de cargar tarde y cambió
+                # justo ahora. La pestaña está viva: se espera un momento y se pregunta otra vez; si sigue navegando,
+                # también está viva (no es un error del bot).
+                if intento == 0:
+                    try:
+                        self.nav.pagina.wait_for_timeout(1_500)
+                    except ErrorPlaywright:
+                        pass
+        log.info("La pestaña estaba cambiando de página al comprobarla: sigue abierta")
 
     def _vivo(self) -> None:
         pagina = getattr(self.nav, "pagina", None)
@@ -160,9 +180,62 @@ class PantallasTikTok:
     def abrir_perfil(self, usuario: str) -> InfoPerfil:
         return perfil.abrir(self.contexto(), usuario)
 
+    def _uid_propio(self) -> str | None:
+        """Número interno de la cuenta del bot: el que comparten todas las conversaciones de la bandeja o, si no hay
+        bastantes, el del JSON de la página abierta (`webapp.app-context.user.uid`). Se recuerda."""
+        if self._uid_cuenta:
+            return self._uid_cuenta
+        try:
+            convs = [f[0] for f in self.conn.execute("SELECT conv_id FROM conversaciones WHERE conv_id LIKE '0:%' "
+                                                     "ORDER BY revisada_en DESC LIMIT 200")]
+        except sqlite3.Error:
+            convs = []
+        conjuntos = [{p for p in c.split(":")[2:] if p.isdigit()} for c in convs]
+        conjuntos = [c for c in conjuntos if len(c) == 2]
+        if len(conjuntos) >= 2:
+            comunes = set.intersection(*conjuntos)
+            if len(comunes) == 1:
+                self._uid_cuenta = comunes.pop()
+                return self._uid_cuenta
+        try:
+            self._uid_cuenta = vigia.uid_en_sesion(self.nav.pagina.content())
+        except Exception:  # noqa: BLE001 — página navegando: ya se sabrá la próxima vez
+            return None
+        return self._uid_cuenta
+
+    def _id_de_su_chat(self, usuario: str) -> str | None:
+        """Auditoría 3 dic: @lygi4ciutfoi3bx4iwu8vkk y @solorio2003 (privados que nacen de su conversación en la
+        bandeja) se reintentaron durante horas con «No se pudo leer el número interno … en su perfil». Su número ya
+        lo trae su conversación («0:1:<id>:<id>»): es el que no es el de la cuenta del bot. None si no se sabe."""
+        try:
+            convs = [f[0] for f in self.conn.execute(
+                "SELECT conv_id FROM conversaciones WHERE usuario = ? COLLATE NOCASE", (usuario,))]
+        except sqlite3.Error:
+            return None
+        if not convs:
+            return None
+        propio = self._uid_propio()
+        for conv in convs:
+            ids = [p for p in conv.split(":")[2:] if p.isdigit()]
+            otros = [i for i in ids if i != propio]
+            if propio and propio in ids and len(otros) == 1:
+                return otros[0]
+        return None
+
+    def _id_conocido(self, usuario: str, user_id: str | None) -> None:
+        """Cuenta de empresa sin número interno de la persona: si su conversación de la bandeja lo trae, se apunta
+        para que el chat no tenga que leerlo de su perfil."""
+        limpio = usuario.strip().lstrip("@")
+        if (user_id and user_id.isdigit()) or not self.es_empresa() or limpio.casefold() in self.ids_empresa:
+            return
+        uid = self._id_de_su_chat(limpio)
+        if uid:
+            self.ids_empresa[limpio.casefold()] = uid
+
     def enviar_dm(self, usuario: str, texto: str, simulado: bool, solo_si_nuevo: bool = False,
                   user_id: str | None = None) -> ResultadoEnvio:
         self.acepto_solicitud = False
+        self._id_conocido(usuario, user_id)
 
         def una_vez(ctx: Contexto) -> ResultadoEnvio:
             try:
@@ -177,7 +250,7 @@ class PantallasTikTok:
 
     def leer_chat(self, chat_en_lista, aceptar: bool):
         try:
-            return self._con_empresa(lambda ctx: bandeja.leer_chat(ctx, chat_en_lista, aceptar))
+            return self._con_empresa(lambda ctx: bandeja.leer_chat(ctx, chat_en_lista, aceptar, self._uid_propio))
         except AvisoTikTok as e:
             if e.clase != "cuenta_empresa":
                 raise
@@ -187,6 +260,7 @@ class PantallasTikTok:
         return self._lectura(bandeja.seguidores_nuevos, "los seguidores nuevos")
 
     def dm_ya_enviado(self, usuario: str, user_id: str | None = None) -> bool | None:
+        self._id_conocido(usuario, user_id)
         return self._con_empresa(lambda ctx: chat.ya_enviado(ctx, usuario, user_id=user_id))
 
     def responder(self, reel_id: str, comentario_id: str, texto: str, simulado: bool) -> ResultadoRespuesta:
@@ -199,6 +273,25 @@ class PantallasTikTok:
         # Desde TikTok Studio (25 nov): abrir los comentarios en la página del vídeo hace salir un captcha.
         return studio_comentarios.responder(self.contexto(), comentario_id, fila["usuario"], fila["texto"] or "",
                                             texto, simulado)
+
+    def responder_en_reel(self, reel_id: str, comentario_id: str, texto: str, simulado: bool) -> ResultadoRespuesta:
+        """3 dic: vía de reserva cuando Studio no encuentra el comentario (el ejecutor solo la usa tras varios intentos
+        en Studio: abrir los comentarios del vídeo puede sacar un captcha, 25 nov)."""
+        fila = self.conn.execute(
+            "SELECT k.usuario, c.texto FROM comentarios c JOIN contactos k ON k.user_id = c.user_id WHERE c.id = ?",
+            (comentario_id,),
+        ).fetchone()
+        if fila is None:
+            return "no_disponible"
+        return reel.responder(self.contexto(), reel_id, comentario_id, fila["usuario"], fila["texto"] or "", texto,
+                              simulado)
+
+    def respuestas_del_comentario(self, reel_id: str, comentario_id: str, en_reel: bool = False) -> int | None:
+        """3 dic. Solo lee: cuántas respuestas tiene el comentario según TikTok (None = no se puede saber). Con ella el
+        ejecutor reintenta una respuesta pública «dudosa» solo si es seguro que no salió (0 respuestas)."""
+        if en_reel:
+            return reel.contar_respuestas(self.contexto(), reel_id, comentario_id)
+        return studio_comentarios.contar_respuestas(self.contexto(), comentario_id)
 
     def publicar_fijado(self, reel_id: str, texto: str, simulado: bool) -> ResultadoFijado:
         return reel.publicar_fijado(self.contexto(), reel_id, texto, simulado)
@@ -231,6 +324,19 @@ class PantallasTikTok:
         if aviso is not None and aviso[0] != "sesion_cerrada":
             vigia.revisar(self.nav, "")
         usuario = vigia.usuario_en_sesion(html)
+        if usuario is None and vigia.hay_cookie_de_sesion(pagina):
+            # Auditoría 3 dic: dos «TikTok cerró la sesión» falsos (justo al volver internet; con «Reanudar» siguió sin
+            # volver a entrar). Con la cookie de sesión aún en Chrome, la página pudo llegar a medias: se recarga UNA
+            # vez antes de decir que no hay sesión.
+            log.info("La página no trae la cuenta pero Chrome sigue con la sesión: se recarga una vez")
+            pagina.reload(wait_until="domcontentloaded", timeout=carga)
+            pagina.wait_for_timeout(2_000)
+            try:
+                html = pagina.content()
+            except ErrorPlaywright:
+                pagina.wait_for_timeout(1_500)
+                html = pagina.content()
+            usuario = vigia.usuario_en_sesion(html)
         if usuario is not None:
             self.captura_sesion, self._captura_sesion_t = None, None
         elif self._captura_sesion_t is None or time.monotonic() - self._captura_sesion_t > 3600:
@@ -259,9 +365,13 @@ class PantallasTikTok:
             c.revisar()  # p. ej. TikTok llevó al Centro para empresas mientras se esperaba (D65)
             fallos.extend(vistos)  # solo si no hubo aviso: un intento que acabó en el Centro para empresas no cuenta
 
-        mirar(url_perfil(ctx.cuenta), ("perfil_pagina", "icono_perfil_propio"))
+        # Auditoría 3 dic: con la cuenta de empresa la barra de arriba es otra y no lleva «profile-icon» ni «top-dm-icon»
+        # (la revisión «FALLÓ» dos días seguidos y mandó «avisa a soporte» sin nada roto). El bot no usa esos iconos: la
+        # sesión la comprueba el vigía con el JSON de la página. Con empresa se miran solo las piezas que sí usa.
+        mirar(url_perfil(ctx.cuenta), ("perfil_pagina",) if ctx.empresa else ("perfil_pagina", "icono_perfil_propio"))
         try:  # cuenta de empresa (30 nov): la bandeja, con la escena de empresa
-            self._con_empresa(lambda c: mirar(url_mensajes(c.empresa), ("icono_mensajes", "chat_conversacion"), c))
+            self._con_empresa(lambda c: mirar(url_mensajes(c.empresa), ("bandeja_lista", "chat_conversacion")
+                                              if c.empresa else ("icono_mensajes", "chat_conversacion"), c))
         except AvisoTikTok as e:
             if e.clase != "cuenta_empresa":
                 raise

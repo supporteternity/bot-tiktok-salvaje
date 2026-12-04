@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 
 from bot.pantallas import AvisoTikTok, ChatSinConfirmar, ErrorPantalla, ResultadoEnvio
 from bot.pantallas import perfil as pantalla_perfil
-from bot.pantallas.comun import Contexto, escrito_bien, normalizar, teclear, vaciar
+from bot.pantallas.comun import Contexto, empieza_igual, es_trozo_de, escrito_bien, normalizar, teclear, vaciar
 from bot.selectores import AVISOS_CHAT, RUTA_CENTRO_EMPRESAS, sel, url_chat, url_perfil
 
 log = logging.getLogger("bot.pantallas.chat")
@@ -192,10 +192,25 @@ def _id_para_empresa(ctx: Contexto, usuario: str, user_id: str | None) -> str:
     if not pantalla_perfil.en_perfil(ctx, usuario):
         ctx.ir(url_perfil(usuario))
     datos = pantalla_perfil.leer_datos(ctx.pagina.content())
+    if datos is None:
+        # Auditoría 3 dic: la página aún no traía sus datos (carga lenta o una redirección a medias). Se espera a que
+        # salga el perfil y se lee otra vez; si sigue sin datos, se recarga UNA vez.
+        ctx.aparece(ctx.loc(sel("perfil_pagina")), ctx.elemento_ms)
+        datos = pantalla_perfil.leer_datos(ctx.pagina.content())
+        if datos is None:
+            ctx.ir(url_perfil(usuario))
+            datos = pantalla_perfil.leer_datos(ctx.pagina.content())
     if not (datos and datos.existe and datos.user_id and datos.user_id.isdigit()
             and (datos.usuario or "").casefold() == usuario.casefold()):
         ctx.revisar()
-        raise ctx.error(f"No se pudo leer el número interno de @{usuario} en su perfil (hace falta con cuenta de empresa)")
+        if datos is None:
+            motivo = "la página no trae sus datos"
+        elif not datos.existe:
+            motivo = "TikTok dice que esa cuenta no existe (¿cambió de @ o la borró?)"
+        else:
+            motivo = f"el perfil abierto es el de @{datos.usuario}"
+        raise ctx.error(f"No se pudo leer el número interno de @{usuario} en su perfil (hace falta con cuenta de "
+                        f"empresa): {motivo}")
     ctx.ids[usuario.casefold()] = datos.user_id
     return datos.user_id
 
@@ -224,6 +239,16 @@ def _abrir_empresa(ctx: Contexto, usuario: str, user_id: str | None, solo_mirar:
     abierta, mensajes = ctx.loc(sel("chat_conversacion_abierta")), ctx.loc(sel("chat_mensaje"))
     if ctx.aparece(llena.or_(abierta).or_(mensajes), ESPERA_CHAT_NUEVO_MS):
         if cabecera.count() or _conversacion_abierta_es_de(ctx, uid):
+            return
+        # Auditoría 3 dic (13 «No se pudo confirmar… (cuenta de empresa)» + 29 invitados en público): con la escena de
+        # empresa la cabecera se queda en «@» y la lista no marca la conversación aunque el chat sea el suyo. Dos
+        # pruebas más, las dos sin escribir nada: sus mensajes llevan su avatar (enlace a su perfil) y su
+        # conversación de la lista (su número va en data-conv-id) se puede pulsar para que TikTok la abra marcada.
+        if not llena.count() and _avatares_son_de(ctx, usuario):
+            log.info("Chat con @%s confirmado por el avatar de sus mensajes (cuenta de empresa)", usuario)
+            return
+        if not llena.count() and _abrir_desde_lista(ctx, usuario, uid):
+            log.info("Chat con @%s confirmado abriéndolo desde la lista (cuenta de empresa)", usuario)
             return
         if solo_mirar and not llena.count() and not abierta.count() and f"u={uid}" in ctx.pagina.url:
             # Auditoría 30 nov (M2): tras enviar el PRIMER mensaje a alguien, la cabecera puede seguir en «@» y la
@@ -323,6 +348,50 @@ def _conversacion_abierta_es_de(ctx: Contexto, user_id: str | None) -> bool:
         return False
     conv = abierta.first.get_attribute("data-conv-id") or ""
     return user_id in conv.split(":")
+
+
+MAX_AVATARES = 60  # mensajes que se miran como mucho para saber de quién es el chat
+
+
+def _avatares_son_de(ctx: Contexto, usuario: str) -> bool:
+    """Auditoría 3 dic: cada mensaje del chat lleva el avatar de quien lo envió, con enlace a su perfil (`/@cuenta`).
+    Es el chat de `usuario` si alguno de sus mensajes lleva SU avatar y ninguno el de una tercera cuenta (ni la
+    nuestra ni la suya). Si solo hay mensajes nuestros, no se puede saber: False."""
+    enlaces = ctx.loc(sel("chat_mensaje")).locator('a[href^="/@"]')
+    suyo, propia = usuario.casefold(), (ctx.cuenta or "").casefold()
+    visto_suyo = False
+    for i in range(min(enlaces.count(), MAX_AVATARES)):
+        href = (enlaces.nth(i).get_attribute("href") or "").split("?")[0]
+        cuenta = href[2:].strip("/").casefold()
+        if not cuenta:
+            continue  # avatar sin cuenta (cabecera vacía de TikTok): no dice nada
+        if cuenta == suyo:
+            visto_suyo = True
+        elif cuenta != propia:
+            return False  # el avatar de otra persona: no es su chat
+    return visto_suyo
+
+
+def _abrir_desde_lista(ctx: Contexto, usuario: str, uid: str) -> bool:
+    """Auditoría 3 dic: la conversación de la persona en la lista (su número interno en data-conv-id, «0:1:<id>:<id>»)
+    se pulsa para que TikTok la abra marcada. True solo si después sale su @ en la cabecera o la conversación marcada
+    es la suya. Pulsar una conversación no escribe nada."""
+    item = ctx.pagina.locator(f'{sel("chat_conversacion").css}[data-conv-id$=":{uid}"], '
+                              f'{sel("chat_conversacion").css}[data-conv-id*=":{uid}:"]')
+    if item.count() != 1:
+        return False
+    try:
+        item.first.click()
+    except Exception as e:  # noqa: BLE001 — lista redibujada: no se puede confirmar así
+        log.info("No se pudo pulsar la conversación de @%s en la lista: %s", usuario, e)
+        return False
+    ctx.revisar()
+    cabecera, _vacia, llena = _cabeceras(ctx, usuario)
+    if ctx.aparece(cabecera, 3_000):
+        return True
+    if llena.count():
+        return False
+    return _conversacion_abierta_es_de(ctx, uid)
 
 
 def _propios(ctx: Contexto):
@@ -439,7 +508,7 @@ def _salio_un_trozo(propios, antes: int, ultimo_antes: str, texto: str, editor) 
     if propios is None or propios.count() <= antes or escrito_bien(editor, texto):
         return False
     ultimo = _ultimo_propio(propios)
-    return bool(ultimo) and ultimo != ultimo_antes and normalizar(texto).startswith(ultimo)
+    return bool(ultimo) and ultimo != ultimo_antes and es_trozo_de(ultimo, texto)
 
 
 def _escribir(ctx: Contexto, editor, texto: str, propios=None, antes: int = 0) -> None:
@@ -503,11 +572,10 @@ def _guardado(ctx: Contexto, usuario: str, texto: str, user_id: str | None = Non
     propios = _propios(ctx)
     if not ctx.aparece(propios, ctx.verificar_ms):
         return "dudoso"
-    buscado = normalizar(texto)[:PREFIJO_VERIFICAR]
     for i in range(propios.count() - 1, -1, -1):
         mensaje = propios.nth(i)
         caja = mensaje.locator(sel("chat_mensaje_texto").css)
-        if caja.count() and normalizar(caja.first.inner_text()).startswith(buscado):
+        if caja.count() and empieza_igual(caja.first.inner_text(), texto, PREFIJO_VERIFICAR):
             return _por_aviso(ctx, usuario, mensaje) or "enviado"
     return "dudoso"
 
@@ -521,8 +589,8 @@ def _verificar(ctx: Contexto, usuario: str, texto: str, propios, antes: int) -> 
         return "dudoso"
     ctx.revisar()
 
-    texto_visto = normalizar(nuevo.locator(sel("chat_mensaje_texto").css).first.inner_text())
-    if not texto_visto.startswith(normalizar(texto)[:PREFIJO_VERIFICAR]):
+    texto_visto = nuevo.locator(sel("chat_mensaje_texto").css).first.inner_text()
+    if not empieza_igual(texto_visto, texto, PREFIJO_VERIFICAR):
         log.warning("El último mensaje propio a @%s no coincide con el enviado", usuario)
         return "dudoso"
 

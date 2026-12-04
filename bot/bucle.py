@@ -26,7 +26,7 @@ import sqlite3
 import time as reloj
 from datetime import UTC, datetime, time, timedelta
 
-from bot import alertas, config, leads, redaccion, textos, vigilante
+from bot import alertas, config, leads, red, redaccion, textos, vigilante
 from bot.bandeja import LectorBandeja
 from bot.ejecutor import Ejecutor
 from bot.freno import MODOS_PARADO, Alerta, Freno
@@ -39,6 +39,10 @@ ESPERA_MAX = 60  # segundos: el bucle nunca duerme más (para leer órdenes del 
 ESPERA_TRABAJO = 1
 PARADOS = MODOS_PARADO
 COMPROBAR_SESION_MIN = 5  # sin sesión, se vuelve a mirar cada 5 min (al iniciar sesión el bot se reinicia y mira ya)
+# Auditoría 3 dic: fallos pasajeros de la página (ver red.es_transitorio) que se reintentan sin contarlos como error,
+# y cuánto se espera antes de la vuelta siguiente. Con más seguidos, cuentan como error normal.
+TRANSITORIOS_SEGUIDOS = 5
+ESPERA_TRANSITORIO = 15
 
 
 def _ms_desde(inicio: float) -> int:
@@ -114,6 +118,7 @@ class Bucle:
         self._sesion_ok = False  # se comprueba al arrancar el proceso y tras «sesión cerrada»
         self._proxima_comprobacion: datetime | None = None
         self._venia_de_cerrada = False
+        self._transitorios = 0  # fallos pasajeros seguidos en el bucle (auditoría 3 dic)
 
     # ------------------------------------------------------------ estado
 
@@ -147,8 +152,23 @@ class Bucle:
             self._alerta(r.alerta, ahora)
             return ESPERA_TRABAJO
         except Exception as e:  # noqa: BLE001 — el bucle no debe morir nunca
+            detalle = f"bucle: {type(e).__name__}: {e}"
+            if red.es_transitorio(e):
+                # Auditoría 3 dic: «Execution context was destroyed», «Element is not attached to the DOM» y «Page.goto:
+                # Timeout 20000ms» (a menudo junto a un corte de red) salían como «Error del bot» y acababan en el correo
+                # «el mismo fallo se repitió». Son pasajeros: se reintenta en su turno siguiente sin contarlo. Si no hay
+                # internet, el freno lo pasa a «sin internet» como siempre. Desde el TRANSITORIOS_SEGUIDOS-ésimo
+                # seguido sin ninguna lectura buena entre medias, cuentan como error (algo más que una página lenta:
+                # así una página que no carga nunca sigue llegando al correo de «errores seguidos»).
+                if self.freno.sin_internet(detalle, ahora):
+                    return ESPERA_TRABAJO
+                self._transitorios += 1
+                if self._transitorios < TRANSITORIOS_SEGUIDOS:
+                    log.warning("Fallo pasajero de la página (%s seguidos); se reintenta: %s", self._transitorios,
+                                str(e).split("\n", 1)[0])
+                    return ESPERA_TRANSITORIO
             log.exception("Fallo inesperado en el bucle")
-            r = self.freno.error_tecnico(f"bucle: {type(e).__name__}: {e}", None, ahora, al_actuar=False)
+            r = self.freno.error_tecnico(detalle, None, ahora, al_actuar=False)
             self._alerta(r.alerta if r else None, ahora)
             return ESPERA_MAX
 
@@ -229,6 +249,7 @@ class Bucle:
             self.ritmo.hecho("lectura", ahora)
             # Una lectura buena demuestra que el bot funciona: los cortes de red sueltos ya no son «seguidos».
             self.freno.lectura_ok()
+            self._transitorios = 0
             if nuevos:
                 log.info("Lectura: %s comentarios nuevos", nuevos)
 
@@ -277,6 +298,7 @@ class Bucle:
             try:
                 hechos = leer(ahora)
                 self.freno.lectura_ok()
+                self._transitorios = 0
                 if hechos:
                     log.info("Lectura de %s: %s", que, hechos)
             except AvisoTikTok:

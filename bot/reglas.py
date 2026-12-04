@@ -340,8 +340,8 @@ def reponer_simulados(conn: sqlite3.Connection, ahora: datetime) -> int:
         for cid, user_id in filas:
             if user_id in con_real:
                 continue
-            conn.execute("UPDATE comentarios SET estado = 'en_cola', intentos = 0, ultimo_error = NULL, actualizado_en = ? "
-                         "WHERE id = ?", (marca, cid))
+            conn.execute("UPDATE comentarios SET estado = 'en_cola', intentos = 0, aplazos = 0, publica_de = NULL, "
+                         "ultimo_error = NULL, actualizado_en = ? WHERE id = ?", (marca, cid))
             desatender(user_id)
             repuestos += 1
         # Enlace o bienvenida de la bandeja que solo salió en simulado: vuelve a salir, esta vez de verdad (con

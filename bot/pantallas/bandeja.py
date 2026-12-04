@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 from bot.pantallas import ChatEnLista, ChatLeido, ErrorPantalla, MensajeChat
 from bot.pantallas.comun import Contexto, normalizar
-from bot.selectores import RE_BOTON_ACEPTAR, TEXTOS_SEGUIDOR_NUEVO, sel, url_mensajes
+from bot.selectores import RE_BOTON_ACEPTAR, TEXTOS_SEGUIDOR_NUEVO, sel, url_chat, url_mensajes
 
 log = logging.getLogger("bot.pantallas.bandeja")
 
@@ -120,15 +120,72 @@ def aceptar_solicitud(ctx: Contexto) -> bool:
     return True
 
 
-def leer_chat(ctx: Contexto, chat: ChatEnLista, aceptar: bool) -> ChatLeido:
+VUELTAS_RUEDA = 10  # como mucho, cuántas veces se baja la lista buscando una conversación que no está a la vista
+PASO_RUEDA = 600
+
+
+def _buscar_en_lista(ctx: Contexto, item) -> bool:
+    """Auditoría 3 dic («No aparece la conversación 0:1:… en la lista», 2 correos «avisa a soporte»): la lista de
+    conversaciones es VIRTUAL (solo están en la página las filas que se ven; cada una con «position: absolute»). Al
+    volver a la bandeja para abrir un chat, la lista sale arriba del todo y una conversación que en la lectura estaba
+    más abajo (o que bajó porque otras recibieron mensajes) ya no está en la página. Se baja la lista con la rueda del
+    ratón hasta que sale o hasta que deja de cambiar."""
+    lista = ctx.loc(sel("bandeja_lista"))
+    if not lista.count():
+        return False
+    antes = None
+    for _ in range(VUELTAS_RUEDA):
+        ids = _ids_visibles(ctx)
+        if ids == antes:
+            return False  # ya no baja más: no está
+        antes = ids
+        try:
+            lista.first.hover()
+            # Menos que lo que se ve de la lista: si se baja más de una pantalla, una fila puede quedar sin pintarse.
+            caja = lista.first.bounding_box() or {}
+            ctx.pagina.mouse.wheel(0, max(100, min(PASO_RUEDA, int((caja.get("height") or PASO_RUEDA) * 0.7))))
+        except Exception as e:  # noqa: BLE001 — lista redibujada: se mira lo que haya
+            log.debug("No se pudo bajar la lista de mensajes: %s", e)
+        ctx.pagina.wait_for_timeout(ctx.rng.uniform(400, 700))
+        if item.count():
+            return True
+    return item.count() > 0
+
+
+def _id_de_la_persona(conv_id: str, uid_propio: str | None) -> str | None:
+    """El número interno de la otra persona en «0:1:<id>:<id>» (TikTok los ordena de menor a mayor, así que no se
+    sabe cuál es cuál sin el de la cuenta propia)."""
+    ids = [p for p in conv_id.split(":")[2:] if p.isdigit()]
+    if not uid_propio or uid_propio not in ids:
+        return None
+    otros = [i for i in ids if i != uid_propio]
+    return otros[0] if len(otros) == 1 else None
+
+
+def _abrir_por_enlace(ctx: Contexto, conv_id: str, uid_propio: str | None) -> bool:
+    """Plan B (auditoría 3 dic): abrir la conversación con el enlace directo al chat de la persona. Solo vale si
+    después la conversación marcada en la lista es justo esa: si no, no se lee (podría ser el chat de otra)."""
+    otro = _id_de_la_persona(conv_id, uid_propio)
+    if not otro:
+        return False
+    ctx.ir(url_chat(otro, empresa=ctx.empresa))
+    abierta = ctx.loc(sel("chat_conversacion_abierta"))
+    if not ctx.aparece(abierta, ctx.elemento_ms) or abierta.count() != 1:
+        return False
+    return (abierta.first.get_attribute("data-conv-id") or "") == conv_id
+
+
+def leer_chat(ctx: Contexto, chat: ChatEnLista, aceptar: bool, uid_propio=None) -> ChatLeido:
+    """`uid_propio`: función que da el número interno de la cuenta del bot (para el plan B del enlace directo)."""
     _ir_a_mensajes(ctx)
     if chat.solicitud and not _abrir_solicitudes(ctx, ctx.elemento_ms):
         raise ctx.error("No se encontró «Solicitudes de mensajes» para abrir una solicitud")
     conv_id = chat.conv_id.replace("\\", "").replace('"', "")
     item = ctx.pagina.locator(f'{sel("chat_conversacion").css}[data-conv-id="{conv_id}"]')
-    if not ctx.aparece(item):
+    if ctx.aparece(item) or _buscar_en_lista(ctx, item):
+        item.first.click()
+    elif not (uid_propio is not None and not chat.solicitud and _abrir_por_enlace(ctx, conv_id, uid_propio())):
         raise ctx.error(f"No aparece la conversación {chat.conv_id} en la lista")
-    item.first.click()
     ctx.revisar()
     cabecera = ctx.loc(sel("chat_usuario"))
     if not ctx.aparece(ctx.loc(sel("chat_lista_mensajes")), ctx.carga_ms):

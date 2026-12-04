@@ -208,7 +208,8 @@ def test_bucle_sin_internet_no_toca_tiktok_y_sigue_solo_al_volver(bu, conn):
 
 
 def test_bucle_con_internet_un_fallo_sigue_contando(bu, conn):
-    bu.detector.aviso = RuntimeError("Page.goto: Timeout 20000ms exceeded.")  # TikTok lento, no falta de red
+    # 3 dic: un «Page.goto: Timeout» suelto ya es pasajero (no cuenta); un fallo de la página con internet, sí.
+    bu.detector.aviso = RuntimeError("No aparece la lista de comentarios de Studio")
     bu.vuelta(AHORA)
     assert len(eventos(conn, "error")) == 1 and modo(conn)["modo"] != "sin_internet"
 

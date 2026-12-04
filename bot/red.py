@@ -47,3 +47,27 @@ def _con_limite(hacer, segundos: float) -> bool:
     if isinstance(resultado[0], BaseException):
         raise resultado[0]
     return True
+
+
+# Auditoría 3 dic (registro del cliente): fallos de Playwright que no son «TikTok cambió la página» sino una página que
+# cambió o tardó en ese momento. Se reintentan solos en la vuelta o el turno siguiente; solo si se repiten muchas veces
+# seguidas cuentan como error (ver bucle.py).
+# - «Execution context was destroyed, most likely because of a navigation»: la página cambió mientras se la miraba.
+# - «Element is not attached to the DOM»: la lista se redibujó y el elemento ya no está.
+# - «Timeout NNNNms exceeded» al abrir una página (Page.goto / Page.reload): la red o TikTok iban lentos.
+# - «net::ERR_…» (red cambiada, sin red, DNS): si de verdad no hay internet, lo trata antes `sin_internet` del freno.
+# - «Target page, context or browser has been closed» NO: es que cerraron Chrome (lo trata el bucle aparte).
+_TRANSITORIOS = (
+    "execution context was destroyed",
+    "because of a navigation",
+    "element is not attached to the dom",
+    "net::err_",
+)
+_TIEMPO_AGOTADO_AL_CARGAR = ("page.goto: timeout", "page.reload: timeout", "timeouterror: page.goto",
+                             "timeouterror: page.reload")
+
+
+def es_transitorio(error: BaseException | str | None) -> bool:
+    """¿Es un fallo pasajero de la página (se reintenta sin contarlo como error)? Acepta la excepción o su texto."""
+    texto = str(error or "").casefold()
+    return any(t in texto for t in _TRANSITORIOS) or any(t in texto for t in _TIEMPO_AGOTADO_AL_CARGAR)

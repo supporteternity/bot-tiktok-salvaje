@@ -141,6 +141,27 @@ def landing_con_utm(url: str, utm: dict[str, str], reel_id: str, medio: str) -> 
 # ---------------------------------------------------------------- variantes
 
 
+def hay_activos(conn: sqlite3.Connection, tipo: str) -> bool:
+    """¿Hay al menos un texto activo de ese tipo? (Auditoría 3 dic: el dueño puede desactivar un tipo a propósito.)"""
+    return conn.execute("SELECT 1 FROM textos WHERE tipo = ? AND activo = 1 LIMIT 1", (tipo,)).fetchone() is not None
+
+
+def apuntar_falta(conn: sqlite3.Connection, tipo: str, detalle: str, ahora_iso: str) -> bool:
+    """Auditoría 3 dic: 54 «Falta un texto» en el registro del cliente en 4 días (pedir_numero, confirmar_numero,
+    seguimiento, animo), todos de tipos que el dueño DESACTIVÓ a propósito el 30 nov. Se apunta como mucho UNA vez por
+    tipo y día (UTC; por la fecha de `ahora_iso`). Devuelve True si lo apuntó."""
+    dia = ahora_iso[:10]
+    marca = f"'{tipo}'"
+    ya = conn.execute("SELECT 1 FROM eventos WHERE tipo = 'falta_texto' AND creado_en >= ? AND creado_en < ? "
+                      "AND instr(detalle, ?) > 0 LIMIT 1", (dia, dia + "￿", marca)).fetchone()
+    if ya:
+        return False
+    with conn:
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('falta_texto', ?, ?)",
+                     (detalle[:500], ahora_iso))
+    return True
+
+
 def elegir(conn: sqlite3.Connection, tipo: str, rng: random.Random) -> sqlite3.Row:
     activos = conn.execute("SELECT * FROM textos WHERE tipo = ? AND activo = 1 ORDER BY id", (tipo,)).fetchall()
     if not activos:

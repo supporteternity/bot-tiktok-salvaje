@@ -211,6 +211,30 @@ MIGRACIONES: list[str] = [
       valor           TEXT NOT NULL
     );
     """,
+    """
+    -- 3 dic (prioridad del cliente: a todo el que recibe el privado se le contesta en su comentario).
+    -- aplazos: fallos pasajeros de la respuesta pública (Studio aún no lo enseña, la página no carga, se cerró Chrome,
+    --          aviso de TikTok que no para). No gastan los 3 intentos: se reintenta con espera creciente.
+    -- publica_de: qué respuesta pública se estaba publicando (resp_pendiente | alt_pendiente | rec_pendiente). En un
+    --          comentario «dudoso» indica que lo dudoso es la respuesta pública (no el privado): se puede reintentar
+    --          si TikTok confirma que el comentario no tiene ninguna respuesta.
+    ALTER TABLE comentarios ADD COLUMN aplazos INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE comentarios ADD COLUMN publica_de TEXT;
+    -- Los dudosos de respuesta pública que ya había: los que apuntaron su acción «dudoso»…
+    UPDATE comentarios SET publica_de = (
+        SELECT CASE a.tipo WHEN 'respuesta' THEN 'resp_pendiente' WHEN 'respuesta_alt' THEN 'alt_pendiente'
+                           ELSE 'rec_pendiente' END
+        FROM acciones a WHERE a.comentario_id = comentarios.id AND a.resultado = 'dudoso'
+          AND a.tipo IN ('respuesta', 'respuesta_alt', 'recordatorio', 'ya_en_contacto')
+        ORDER BY a.id DESC LIMIT 1)
+    WHERE estado = 'dudoso';
+    -- …y los cortados al publicar (sin acción): según lo que tocaba a la persona.
+    UPDATE comentarios SET publica_de = (
+        SELECT CASE WHEN k.resultado = 'dm_enviado' THEN 'resp_pendiente' WHEN k.resultado = 'ya_hablado'
+                    THEN 'rec_pendiente' ELSE 'alt_pendiente' END
+        FROM contactos k WHERE k.user_id = comentarios.user_id)
+    WHERE estado = 'dudoso' AND publica_de IS NULL AND ultimo_error LIKE 'corte al publicar la respuesta pública%';
+    """,
 ]
 VERSION_ESQUEMA = len(MIGRACIONES)
 

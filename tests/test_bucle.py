@@ -386,8 +386,9 @@ def test_cortes_de_red_sueltos_entre_lecturas_buenas_no_paran_el_bot(b, conn):
 
     b.detector.leer = leer_a_veces
     correr(b, T0, 3)
-    errores = conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'error'").fetchone()[0]
-    assert errores >= 2 * 5  # más de 5 cortes en total…
+    assert llamadas["n"] >= 2 * 5  # más de 5 cortes en total…
+    # Auditoría 3 dic: un «Page.goto: Timeout» suelto es pasajero: ni siquiera cuenta como error (se reintenta).
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'error'").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'pausa_errores'").fetchone()[0] == 0  # …pero sueltos
     assert estado_bot(conn)["modo"] not in ("frenado", "parado_revision")
     assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'errores_seguidos'").fetchone()[0] == 0

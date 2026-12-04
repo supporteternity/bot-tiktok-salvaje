@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import random
+import re
 import sqlite3
 import time as reloj
 from dataclasses import dataclass
@@ -26,7 +27,7 @@ from datetime import datetime, timedelta
 
 from bot import config, db, reglas, textos
 from bot.freno import Freno, Resultado
-from bot.pantallas import AvisoTikTok, ChatSinConfirmar, InfoPerfil, Pantallas
+from bot.pantallas import AvisoTikTok, ChatSinConfirmar, ErrorPantalla, InfoPerfil, Pantallas
 from bot.ritmo import _fecha, iso
 
 log = logging.getLogger("bot.ejecutor")
@@ -55,6 +56,24 @@ INTENTOS_DM = (1, 3)
 INTENTOS_ENVIO = 3
 # 1 dic (decisión del usuario): la respuesta pública, 3 intentos en total como mucho (antes 4).
 INTENTOS_PUBLICA = 3
+# 3 dic (prioridad del cliente: a todo el que recibe el privado se le contesta en su comentario). En el registro del
+# cliente las respuestas se perdían por fallos pasajeros que gastaban los 3 intentos en ~1 h: «No se encontró en
+# Studio el comentario» (3 veces el 7713765065165619998), «Page.goto: Timeout», «Target page… has been closed». Esos
+# fallos (y los avisos de TikTok que no paran al bot) ya no gastan intentos: la respuesta se aplaza con espera
+# creciente (~28 h en total) y, si Studio sigue sin encontrar el comentario, se responde desde la página del reel.
+ESPERAS_APLAZO = (timedelta(minutes=15), timedelta(minutes=30), timedelta(hours=1), timedelta(hours=2),
+                  timedelta(hours=4), timedelta(hours=8), timedelta(hours=12))
+MAX_APLAZOS = len(ESPERAS_APLAZO)
+# Tras estos aplazos por «Studio no lo encuentra», se prueba desde el reel (abrir los comentarios del vídeo puede sacar
+# un captcha, 25 nov: por eso no a la primera).
+AL_REEL_TRAS = 2
+# Una respuesta «dudosa» (pudo salir) solo se reintenta si TikTok dice que el comentario no tiene NINGUNA respuesta.
+# Se espera antes de mirarlo para que el número de respuestas de TikTok esté al día.
+ESPERA_COMPROBAR = timedelta(minutes=30)
+# Fallos de la página que no dependen de la respuesta: se reintenta más tarde (aplazo), sin gastar intentos.
+_PASAJERO = re.compile(
+    r"timeout|target page, context or browser has been closed|has been closed|execution context was destroyed|"
+    r"net::err_|not attached to the dom|no carga la lista de comentarios|no se encontró en studio", re.IGNORECASE)
 # 1 dic (de raíz, mensajes seguidos a una misma persona en el CSV del cliente): el bot nunca le manda dos privados a la
 # misma persona con menos de esto entre uno y otro, salvo que ella haya escrito entre medias (o que el dueño lo pida a
 # mano desde el Registro). Cada privado que sale (o que pudo salir) queda en `mensajes` (de = 'bot').
@@ -103,6 +122,7 @@ class Ejecutor:
         if estado in ("dm_enviado", "completado", "completado_cerrado", "completado_publica", "completado_recordatorio",
                       "saltado_contactado"):
             extra.setdefault("ultimo_error", None)  # salió bien: el panel no debe enseñar un error viejo
+            extra.setdefault("publica_de", None)  # 3 dic: ya no hay respuesta pública a medias
         campos = ", ".join(f"{k} = ?" for k in extra)
         sql = f"UPDATE comentarios SET estado = ?, actualizado_en = ?{', ' + campos if campos else ''} WHERE id = ?"
         with db.junto(self.conn):
@@ -164,21 +184,20 @@ class Ejecutor:
         if hecho is not None:
             return hecho
 
-        # 4. respuestas públicas pendientes
+        # 4. respuestas públicas pendientes. 3 dic: también las «dudosas» (pudo salir) si TikTok deja comprobar que
+        # el comentario no tiene ninguna respuesta (nunca se publica dos veces).
         pendientes = self.conn.execute(
             "SELECT id FROM comentarios WHERE estado IN ('resp_pendiente', 'alt_pendiente', 'rec_pendiente') "
-            "ORDER BY comentado_en, id"
+            "OR (? AND estado = 'dudoso' AND publica_de IS NOT NULL) ORDER BY comentado_en, id",
+            (self._se_puede_comprobar(),)
         ).fetchall()
         falta: str | None = None
         for f in pendientes:
             c = self._comentario(f["id"])
-            if not self._listo(c, ahora):
+            if not self._listo_publica(c, ahora):
                 continue
-            if c["estado"] == "rec_pendiente":
-                tipo = reglas.tipo_recordatorio(c["etapa"], c["resultado_contacto"])
-            else:
-                tipo = "respuesta" if c["estado"] == "resp_pendiente" else "respuesta_alt"
-            if c["estado"] != "rec_pendiente" and not self._hay_textos(tipo):
+            tipo = self._tipo_publica(c)
+            if self._origen(c) != "rec_pendiente" and not self._hay_textos(tipo):
                 # 1 dic: sin textos de este tipo, esta respuesta espera (no se pierde), pero no frena a las demás ni
                 # a los privados de la cola. Si al final no hay nada más que hacer, el panel pide el texto.
                 falta = falta or f"No hay textos activos de tipo '{tipo}': escríbelos en el panel."
@@ -410,6 +429,14 @@ class Ejecutor:
         """Estado final de un comentario cuyo mensaje privado salió: su respuesta pública pendiente, o terminado."""
         return "resp_pendiente" if cfg["modo_publica"] == "todos" and not c["ofensivo"] else "completado"
 
+    @classmethod
+    def _tras_dm_dudoso(cls, c: sqlite3.Row, cfg: dict) -> str:
+        """3 dic: el privado pudo salir (corte al enviar, no se pudo comprobar). Nunca se reenvía, pero con «todos» su
+        respuesta pública sí sale (antes quedaba «dudoso» y nunca se le contestaba en el comentario). Como el
+        privado no se volverá a tocar, no hay riesgo de duplicarlo."""
+        siguiente = cls._tras_dm(c, cfg)
+        return siguiente if siguiente == "resp_pendiente" else "dudoso"
+
     @staticmethod
     def _tras_cerrado(c: sqlite3.Row) -> str:
         return "completado_cerrado" if c["ofensivo"] else "alt_pendiente"  # D3: ofensivo, nunca en público
@@ -469,7 +496,7 @@ class Ejecutor:
                     if not cfg["modo_prueba"]:  # 1 dic (auditoría, §G): pudo salir → cuenta para ENTRE_PRIVADOS
                         self._apuntar_privado(c["user_id"], "(corte durante el envío: no se pudo confirmar)", ahora)
                     reglas.marcar_contactado(self.conn, c["user_id"], "dudoso", ahora, c["reel_id"])
-                    self._estado(c["id"], "dudoso", ahora,
+                    self._estado(c["id"], self._tras_dm_dudoso(c, cfg), ahora, intentos=0,
                                  ultimo_error=f"aviso de TikTok al comprobar el envío ({aviso.clase}); no se pudo confirmar"[:500])
                 self.ritmo.hecho("perfil", ahora)
             # Si para (captcha, sesión…), se queda en «enviando» y se comprueba cuando una persona lo reanude.
@@ -501,27 +528,36 @@ class Ejecutor:
                 if not cfg["modo_prueba"]:
                     self._apuntar_privado(c["user_id"], "(corte durante el envío: no se pudo confirmar)", ahora)
                 reglas.marcar_contactado(self.conn, c["user_id"], "dudoso", ahora, c["reel_id"])
-                self._estado(c["id"], "dudoso", ahora, ultimo_error="corte durante el envío; no se pudo confirmar")
+                self._estado(c["id"], self._tras_dm_dudoso(c, cfg), ahora, intentos=0,
+                             ultimo_error="corte durante el envío; no se pudo confirmar")
         return Paso(True, comentario_id=c["id"])
 
     # ------------------------------------------------------------ respuesta pública
 
     def _responder(self, c: sqlite3.Row, tipo: str, cfg: dict, ahora: datetime) -> Paso:
         cid = c["id"]
-        if not self._hay_textos(tipo) and c["estado"] == "rec_pendiente":
+        origen = self._origen(c)  # resp_pendiente | alt_pendiente | rec_pendiente (también en un «dudoso»)
+        if not self._hay_textos(tipo) and origen == "rec_pendiente":
             # Sin textos de recordatorio = recordatorios apagados (como en reglas._vuelve_a_comentar): se salta y el
             # bot sigue con los demás, en vez de quedarse parado en «falta configurar» (revisión 29 nov).
             self._estado(cid, "saltado_contactado", ahora)
             return Paso(True, comentario_id=cid)
         if not self._hay_textos(tipo):
             return Paso(False, problema=f"No hay textos activos de tipo '{tipo}': escríbelos en el panel.", comentario_id=cid)
+        if c["estado"] == "dudoso":
+            # 3 dic: pudo salir. Solo se publica si TikTok dice que el comentario no tiene ninguna respuesta.
+            hecho = self._comprobar_dudosa(c, ahora)
+            if hecho is not None:
+                return hecho
+            c = self._comentario(cid)  # ya es seguro que no salió: vuelve a su «pendiente»
         texto_id = None
         try:
             texto_id, texto = textos.preparar(self.conn, tipo, c["nombre"], c["reel_id"], self.rng)
             # Auditoría 29 nov #1: ANTES de pulsar publicar, como el privado (§6). Si el bot muere después de
-            # publicar y antes del guardado final, al arrancar pasa a «dudoso» y no se publica otra vez.
-            self._estado(cid, PUBLICANDO, ahora)
-            resultado = self.pantallas.responder(c["reel_id"], cid, texto, simulado=cfg["modo_prueba"])
+            # publicar y antes del guardado final, al arrancar pasa a «dudoso» y no se publica otra vez a ciegas
+            # (3 dic: `publica_de` dice qué respuesta era, para comprobarla y reintentarla si no salió).
+            self._estado(cid, PUBLICANDO, ahora, publica_de=origen)
+            resultado = self._publicar(c, texto, cfg)
         except AvisoTikTok as aviso:
             if getattr(aviso, "tras_enviar", False):
                 self._respuesta_dudosa(c, tipo, texto_id, ahora, aviso.detalle or aviso.clase)
@@ -532,7 +568,7 @@ class Ejecutor:
             self._sin_publicar(c)
             return Paso(False, problema=str(e), comentario_id=cid)
         except textos.NumeroEnPublico as e:  # D44: nunca se publica; el comentario se cierra sin respuesta
-            self._estado(cid, "error_final", ahora, ultimo_error=str(e))
+            self._rendirse_publica(self._comentario(cid), str(e), ahora)  # 3 dic: con su evento, no en silencio
             return Paso(True, comentario_id=cid)
         except Exception as e:  # noqa: BLE001
             if getattr(e, "tras_enviar", False):
@@ -543,8 +579,13 @@ class Ejecutor:
             self._sin_publicar(c)
             return self._por_error(cid, e, ahora)
 
-        self.freno.accion_ok()
-        if resultado == "no_disponible" and c["estado"] == "rec_pendiente":
+        if c["resultado_contacto"] == "dudoso":
+            # 3 dic: la respuesta pública de un privado que no se pudo confirmar. Que salga bien no demuestra que los
+            # privados funcionen: no borra los errores seguidos de los envíos (si todos fallan, el dueño se entera).
+            self.freno.lectura_ok()
+        else:
+            self.freno.accion_ok()
+        if resultado == "no_disponible" and origen == "rec_pendiente":
             self._estado(cid, "saltado_no_disponible", ahora, ultimo_error="comentario no disponible al responder")
             return Paso(True, comentario_id=cid)
         if resultado == "no_disponible":  # el comentario ya no existe
@@ -553,12 +594,7 @@ class Ejecutor:
             return Paso(True, comentario_id=cid)
 
         accion = textos.ACCION_DE_TIPO[tipo]
-        if c["estado"] == "rec_pendiente":
-            final = "completado_recordatorio"
-        elif tipo == "respuesta":
-            final = "completado"
-        else:
-            final = "completado_publica" if c["resultado_contacto"] == "publica" else "completado_cerrado"
+        final = self._final_publica(c, tipo)
         # Juntos (hallazgo 20): si se guardaba la acción y el bot se cerraba antes del estado, el comentario seguía
         # «pendiente» y la respuesta se publicaba otra vez.
         with db.junto(self.conn):
@@ -567,6 +603,80 @@ class Ejecutor:
         textos.marcar_usado(self.conn, texto_id)
         self.ritmo.hecho(accion, ahora)
         return Paso(True, comentario_id=cid)
+
+    def _final_publica(self, c: sqlite3.Row, tipo: str) -> str:
+        if self._origen(c) == "rec_pendiente":
+            return "completado_recordatorio"
+        if tipo == "respuesta":
+            return "completado"
+        return "completado_publica" if c["resultado_contacto"] == "publica" else "completado_cerrado"
+
+    def _publicar(self, c: sqlite3.Row, texto: str, cfg: dict) -> str:
+        """3 dic: publica la respuesta desde Studio. Si Studio no encuentra el comentario (o dice que ya no está) y ya
+        pasó otras veces (`AL_REEL_TRAS` aplazos), se prueba desde la página del reel. Antes de eso, el «no lo
+        encuentro» sube como fallo pasajero y la respuesta se aplaza (sin gastar intentos)."""
+        cid = c["id"]
+        try:
+            resultado = self.pantallas.responder(c["reel_id"], cid, texto, simulado=cfg["modo_prueba"])
+            if resultado != "no_disponible":
+                return resultado
+            motivo: Exception | None = None
+        except AvisoTikTok:
+            raise
+        except Exception as e:  # noqa: BLE001
+            if getattr(e, "tras_enviar", False) or not getattr(e, "no_encontrado", False):
+                raise
+            motivo = e
+        en_reel = getattr(self.pantallas, "responder_en_reel", None)
+        if en_reel is None:  # pantallas sin vía de reserva: como antes
+            if motivo is None:
+                return "no_disponible"
+            raise motivo
+        if c["aplazos"] < AL_REEL_TRAS:
+            if motivo is not None:
+                raise motivo
+            err = ErrorPantalla(f"Studio no encuentra el comentario {cid} (¿borrado?): se comprueba más tarde")
+            err.sin_enviar, err.no_encontrado = True, True
+            raise err
+        log.info("Comentario %s: Studio no lo encuentra (%s); se responde desde el reel", cid,
+                 motivo or "dice que ya no está")
+        return en_reel(c["reel_id"], cid, texto, simulado=cfg["modo_prueba"])
+
+    def _comprobar_dudosa(self, c: sqlite3.Row, ahora: datetime) -> Paso | None:
+        """3 dic: una respuesta pública «dudosa» (pudo salir). Solo lee en TikTok cuántas respuestas tiene el
+        comentario: si 0, es seguro que no salió y se publica (devuelve None); si tiene alguna, se da por publicada y
+        no se repite; si no se puede saber, se aplaza y, al final, queda para revisar a mano (con evento)."""
+        cid = c["id"]
+        try:
+            n = self.pantallas.respuestas_del_comentario(c["reel_id"], cid)
+            if n is None and c["aplazos"] >= AL_REEL_TRAS:
+                n = self.pantallas.respuestas_del_comentario(c["reel_id"], cid, en_reel=True)
+        except AvisoTikTok as aviso:
+            aviso.sin_enviar = True  # solo se miró: no se publicó nada
+            paso = self._por_aviso(cid, aviso, ahora)
+            if paso.freno is None or paso.freno.modo == "activo":
+                self.ritmo.hecho("perfil", ahora)  # `_por_aviso` no la apunta en un «dudoso»: se abrió Studio igual
+            return paso
+        except Exception as e:  # noqa: BLE001
+            detalle = getattr(e, "detalle", None) or str(e) or type(e).__name__
+            if self.freno.sin_internet(f"{cid}: {detalle}", ahora):
+                return Paso(True, comentario_id=cid)
+            self._aplazar_publica(c, f"no se pudo comprobar si la respuesta pública salió: {detalle}", ahora)
+            return Paso(True, freno=self.freno.error_tecnico(f"{cid}: {detalle}", getattr(e, "captura", None), ahora),
+                        comentario_id=cid)
+        self.ritmo.hecho("perfil", ahora)  # se abrió Studio (o el reel): pausa normal antes de lo siguiente
+        if n is None:
+            self._aplazar_publica(c, "no se pudo comprobar si la respuesta pública salió (TikTok no enseña el "
+                                     "comentario)", ahora)
+            return Paso(True, comentario_id=cid)
+        if n > 0:
+            self._estado(cid, self._final_publica(c, self._tipo_publica(c)), ahora,
+                         ultimo_error=f"TikTok ya muestra {n} respuesta(s) a este comentario: se da por publicada "
+                                      "y no se repite")
+            return Paso(True, comentario_id=cid)
+        log.info("Comentario %s: la respuesta dudosa no salió (0 respuestas en TikTok); se publica", cid)
+        self._estado(cid, self._origen(c), ahora)  # ya no es dudosa: si algo falla, sigue como una pendiente normal
+        return None
 
     def _sin_publicar(self, c: sqlite3.Row) -> None:
         """El fallo llegó ANTES de pulsar publicar: la respuesta vuelve a su «pendiente» (se reintenta si toca)."""
@@ -738,9 +848,7 @@ class Ejecutor:
                                               self.rng, vendedor=vendedor)
         except (textos.SinTextos, textos.SinLanding) as error:  # no frena al bot: este mensaje no sale y se avisa
             self._envio_estado(e["id"], "cancelado", ahora, ultimo_error=str(error)[:300])
-            with self.conn:
-                self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('falta_texto', ?, ?)",
-                                  (f"@{k['usuario']}: {error}", iso(ahora)))
+            textos.apuntar_falta(self.conn, "dm" if tipo == A_MANO else tipo, f"@{k['usuario']}: {error}", iso(ahora))
             return Paso(True)
 
         self._envio_estado(e["id"], "enviando", ahora)  # ANTES de pulsar enviar (§6)
@@ -773,7 +881,10 @@ class Ejecutor:
                     self._envio_estado(e["id"], "pendiente", ahora)
                 return Paso(True)
             if getattr(error, "sin_enviar", False):
-                self._intento_fallido(e, detalle[:500], ahora)
+                if "esa cuenta no existe" in detalle:  # 3 dic: reintentar a los 10/30 min no la hace aparecer
+                    self._envio_estado(e["id"], "error_final", ahora, ultimo_error=detalle[:500])
+                else:
+                    self._intento_fallido(e, detalle[:500], ahora)
             # si falló tras pulsar enviar, se queda en «enviando» y la próxima vuelta lo deja en dudoso
             if isinstance(error, ChatSinConfirmar) and getattr(error, "sin_enviar", False):
                 # 30 nov: no se escribió nada. Se reintenta como siempre, pero no cuenta para el freno.
@@ -844,8 +955,10 @@ class Ejecutor:
             if sin_enviar and c["estado"] == "dm_enviando":
                 self._estado(cid, "en_cola", ahora)
             return Paso(True, freno=resultado, comentario_id=cid)
-        if c["estado"] in ("en_cola", "error", *PENDIENTES_PUBLICAS) or (c["estado"] == "dm_enviando" and sin_enviar):
-            self._intento_comentario(c, f"aviso de TikTok ({aviso.clase}): {aviso.detalle}"[:500], ahora)
+        if c["estado"] in ("en_cola", "error", *PENDIENTES_PUBLICAS) or (c["estado"] == "dm_enviando" and sin_enviar) \
+                or (self._dudosa_publica(c) and sin_enviar):
+            # 3 dic: en una respuesta pública el aviso es pasajero: se aplaza sin gastar intentos.
+            self._intento_comentario(c, f"aviso de TikTok ({aviso.clase}): {aviso.detalle}"[:500], ahora, pasajero=True)
         if c["estado"] != "dudoso":  # la respuesta dudosa ya apuntó su acción en el ritmo
             self.ritmo.hecho("perfil", ahora)
         return Paso(True, freno=resultado, comentario_id=cid)
@@ -863,13 +976,13 @@ class Ejecutor:
         # En dm_enviando lo resuelve la recuperación (sin reenviar), salvo que el fallo fuera ANTES de pulsar
         # enviar (no se abrió el chat, no se pudo escribir…): entonces seguro que no salió y se reintenta.
         if c["estado"] != "dm_enviando" or getattr(error, "sin_enviar", False):
-            self._intento_comentario(c, detalle[:500], ahora)
+            self._intento_comentario(c, detalle[:500], ahora, pasajero=self._pasajero(error, detalle))
         else:
             self.ritmo.hecho("perfil", ahora)  # auditoría 1 dic: la recuperación espera su turno, no al momento
         freno = self.freno.error_tecnico(f"{cid}: {detalle}", captura, ahora)
         return Paso(True, freno=freno, comentario_id=cid)
 
-    def _intento_comentario(self, c: sqlite3.Row, nota: str, ahora: datetime) -> None:
+    def _intento_comentario(self, c: sqlite3.Row, nota: str, ahora: datetime, pasajero: bool = False) -> None:
         """Un intento fallido de la acción de un comentario (aviso de TikTok o error), ANTES de pulsar enviar.
         - Respuesta pública pendiente: se reintenta (10/30 min) y, al 3.er fallo, `error_final` (no se puede
           hacer más; el bot sigue con los demás).
@@ -878,18 +991,96 @@ class Ejecutor:
           info», D47), con su propio cupo, ritmo y reintentos. Mientras, espera en `error` y los de detrás siguen."""
         cid = c["id"]
         intentos = c["intentos"] + 1
-        if c["estado"] in PENDIENTES_PUBLICAS:
+        if c["estado"] in PENDIENTES_PUBLICAS or self._dudosa_publica(c):
             # solo se reintenta la respuesta (el recordatorio también: si no, se perdía)
+            if pasajero:
+                # 3 dic: Studio aún no lo enseña, la página no carga, se cerró Chrome, aviso que no para: no es culpa
+                # de la respuesta. Se aplaza con espera creciente y no gasta intentos.
+                self._aplazar_publica(c, nota, ahora)
+                return
             # 1 dic (decisión del usuario): la respuesta pública también se intenta 3 veces como mucho (antes 4).
-            estado = "error_final" if intentos >= INTENTOS_PUBLICA else c["estado"]
-            self._estado(cid, estado, ahora, intentos=intentos, ultimo_error=nota)
-            if estado == "error_final":
-                log.warning("Comentario %s: la respuesta pública falló %s veces; se deja (%s)", cid, intentos, nota)
+            if intentos >= INTENTOS_PUBLICA:
+                self._rendirse_publica(c, f"falló {intentos} veces: {nota}", ahora, intentos=intentos)
+            else:
+                self._estado(cid, c["estado"], ahora, intentos=intentos, ultimo_error=nota)
             return
         if intentos >= self._intentos_dm():
             self._privado_a_publica(c, intentos, nota, ahora)
         else:
             self._estado(cid, "error", ahora, intentos=intentos, ultimo_error=nota)  # vuelve a la cola (paso 2)
+
+    # ------------------------------------------------------------ respuesta pública: aplazos y rendición (3 dic)
+
+    @staticmethod
+    def _origen(c: sqlite3.Row) -> str | None:
+        """Qué respuesta pública toca: el «pendiente» del comentario o, si está «dudoso»/publicando, el guardado."""
+        return c["publica_de"] if c["estado"] in ("dudoso", PUBLICANDO) else c["estado"]
+
+    @staticmethod
+    def _dudosa_publica(c: sqlite3.Row) -> bool:
+        return c["estado"] == "dudoso" and bool(c["publica_de"])
+
+    def _tipo_publica(self, c: sqlite3.Row) -> str:
+        origen = self._origen(c)
+        if origen == "rec_pendiente":
+            return reglas.tipo_recordatorio(c["etapa"], c["resultado_contacto"])
+        return "respuesta" if origen == "resp_pendiente" else "respuesta_alt"
+
+    def _se_puede_comprobar(self) -> bool:
+        """¿Estas pantallas saben contar las respuestas de un comentario? Sin eso, un «dudoso» nunca se reintenta."""
+        return callable(getattr(self.pantallas, "respuestas_del_comentario", None))
+
+    @staticmethod
+    def _listo_publica(c: sqlite3.Row, ahora: datetime) -> bool:
+        """¿Ya pasó la espera? La más larga de: reintento por intentos (10/30/90 min), aplazo (15 min … 12 h) y, en
+        una dudosa, el margen para que TikTok tenga al día su número de respuestas."""
+        esperas = []
+        if c["intentos"]:
+            esperas.append(ESPERAS_REINTENTO[min(c["intentos"], MAX_REINTENTOS) - 1])
+        if c["aplazos"]:
+            esperas.append(ESPERAS_APLAZO[min(c["aplazos"], MAX_APLAZOS) - 1])
+        if c["estado"] == "dudoso":
+            esperas.append(ESPERA_COMPROBAR)
+        return not esperas or ahora >= _fecha(c["actualizado_en"]) + max(esperas)
+
+    @staticmethod
+    def _pasajero(error: Exception, detalle: str) -> bool:
+        return bool(getattr(error, "no_encontrado", False) or _PASAJERO.search(detalle or ""))
+
+    @staticmethod
+    def _texto_espera(espera: timedelta) -> str:
+        minutos = int(espera.total_seconds() // 60)
+        return f"{minutos} min" if minutos < 60 else f"{minutos // 60} h"
+
+    def _aplazar_publica(self, c: sqlite3.Row, nota: str, ahora: datetime) -> None:
+        aplazos = c["aplazos"] + 1
+        if aplazos > MAX_APLAZOS:
+            total = self._texto_espera(sum(ESPERAS_APLAZO, timedelta()))
+            self._rendirse_publica(c, f"{nota} (reintentada durante {total})", ahora)
+            return
+        espera = self._texto_espera(ESPERAS_APLAZO[aplazos - 1])
+        self._estado(c["id"], c["estado"], ahora, aplazos=aplazos,
+                     ultimo_error=f"{nota} · respuesta pública aplazada, se reintenta en {espera}"[:500])
+        log.info("Comentario %s: respuesta pública aplazada %s (%s)", c["id"], espera, nota)
+
+    def _rendirse_publica(self, c: sqlite3.Row, motivo: str, ahora: datetime, **extra) -> None:
+        """3 dic: ya no se puede hacer más con esta respuesta pública. Nunca en silencio: queda un evento en el
+        registro (Administración, «Error del bot») con lo que tiene que hacer el dueño."""
+        cid, usuario = c["id"], c["usuario"]
+        if c["estado"] == "dudoso":  # no se pudo comprobar si salió: nunca se publica a ciegas
+            estado = "dudoso"
+            detalle = (f"@{usuario}: no se pudo comprobar si salió la respuesta pública a su comentario {cid} "
+                       f"({motivo}). Míralo en TikTok y, si no está, pulsa «Comentar en público ahora» en el Registro.")
+        else:
+            estado = "error_final"
+            detalle = (f"@{usuario}: su comentario {cid} se queda sin respuesta pública ({motivo}). Contéstale a "
+                       "mano con «Comentar en público ahora» en el Registro.")
+        with db.junto(self.conn):
+            self._estado(cid, estado, ahora, publica_de=None, ultimo_error=f"sin respuesta pública: {motivo}"[:500],
+                         **extra)
+            self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('error', ?, ?)",
+                              (detalle[:500], iso(ahora)))
+        log.warning(detalle)
 
     def _privado_reciente(self, user_id: str, ahora: datetime) -> datetime | None:
         return reglas.privado_reciente(self.conn, user_id, ahora)

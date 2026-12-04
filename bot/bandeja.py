@@ -15,10 +15,10 @@ import json
 import logging
 import random
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from bot import alertas, config, conversacion, leads, reglas
-from bot.pantallas import ChatEnLista, ChatLeido, MensajeChat, Pantallas
+from bot import alertas, config, conversacion, leads, reglas, textos
+from bot.pantallas import ChatEnLista, ChatLeido, ErrorPantalla, MensajeChat, Pantallas
 from bot.ritmo import iso
 
 log = logging.getLogger("bot.bandeja")
@@ -27,6 +27,12 @@ MAX_POR_VUELTA = 5
 SIN_HISTORIAL = 5  # chat que nunca habíamos mirado y sin mensajes nuestros: solo se miran los últimos
 EN_MARCHA = ("pendiente", "enviando")
 DE_CONVERSACION = ("dm", "confirmar_numero", "pedir_numero", "animo")
+# Auditoría 3 dic: @lygi4ciutfoi3bx4iwu8vkk recibió el envío 20 (3 intentos fallidos) y, al volver a escribir, el 25
+# (otros 3). Si una respuesta del mismo tipo acabó en error_final hace menos de esto, no se pone otra en cola.
+NO_REPETIR_FALLIDO = timedelta(hours=24)
+# Tipos que, si el dueño los desactiva, cuentan para `conversacion.decidir` como «ya enviados» (se sigue al paso
+# siguiente, p. ej. pasar a una persona a quien sigue con dudas) en lugar de pedirlos en cada mensaje.
+SALTABLES = ("animo", "pedir_numero")
 
 
 def firma(m: MensajeChat) -> str:
@@ -71,9 +77,18 @@ class LectorBandeja:
 
         cambiados = [c for c in chats if c.conv_id not in guardados or guardados[c.conv_id]["vista_previa"] != c.vista_previa]
         abiertos = 0
+        fallidos: list[ErrorPantalla] = []
         for chat in cambiados[:MAX_POR_VUELTA]:
             guardado = guardados.get(chat.conv_id)
-            leido = self.pantallas.leer_chat(chat, aceptar=not cfg["modo_prueba"])
+            try:
+                leido = self.pantallas.leer_chat(chat, aceptar=not cfg["modo_prueba"])
+            except ErrorPantalla as e:
+                # Auditoría 3 dic: un chat que no se pudo abrir (p. ej. «No aparece la conversación … en la lista») ya no
+                # corta la lectura de los demás ni manda «avisa a soporte»: no se marca como visto y se mira en la
+                # próxima lectura. Si fallan TODOS los de esta vuelta (2 o más), sí sube (la página pudo cambiar).
+                log.warning("No se pudo leer el chat %s: %s; se mira otra vez luego", chat.conv_id, e.detalle)
+                fallidos.append(e)
+                continue
             abiertos += 1
             if leido.aceptada:
                 with self.conn:
@@ -95,6 +110,8 @@ class LectorBandeja:
                     "ultimo_visto), revisada_en = excluded.revisada_en",
                     (chat.conv_id, leido.usuario, chat.vista_previa,
                      firma(leido.mensajes[-1]) if leido.mensajes else None, iso(ahora)))
+        if fallidos and not abiertos and len(fallidos) >= 2:
+            raise fallidos[-1]
         return abiertos
 
     def _usuario_del_chat(self, chat: ChatEnLista, leido: ChatLeido, guardado: sqlite3.Row | None) -> str | None:
@@ -132,7 +149,12 @@ class LectorBandeja:
         uid = k["user_id"]
         ya = {t for (t,) in self.conn.execute("SELECT DISTINCT tipo FROM envios WHERE user_id = ? AND estado NOT IN "
                                                "('cancelado', 'error_final', 'simulado_repuesto')", (uid,))}
-        d = conversacion.decidir(k["etapa"], bool(k["humano"]), k["respuestas_auto"], ya, k["telefono"], nuevos, cfg)
+        # Auditoría 3 dic: un tipo desactivado a propósito cuenta como ya enviado (no se pide en cada mensaje ni suma
+        # `respuestas_auto`; antes 5 personas pasaron a «sigue escribiendo sin dejar su número» por respuestas que no
+        # salían).
+        sin_texto = {t for t in SALTABLES if not textos.hay_activos(self.conn, t)}
+        d = conversacion.decidir(k["etapa"], bool(k["humano"]), k["respuestas_auto"], ya | sin_texto, k["telefono"],
+                                 nuevos, cfg)
         with self.conn:
             for texto in nuevos:
                 clase = conversacion.clasificar(texto, cfg["palabras_humano"], cfg["palabras_interes"])
@@ -148,6 +170,19 @@ class LectorBandeja:
                                   (alertas.sin_telefonos(d.humano), uid))
             if not d.telefono:  # quien dejó su número ya va en el correo del lead
                 leads.avisar_equipo(self.conn, uid, d.humano, ahora)
+        if d.respuesta and not textos.hay_activos(self.conn, d.respuesta):
+            # Auditoría 3 dic: el dueño lo desactivó: no se pone en cola (antes cada uno salía como «Falta un texto»).
+            # Un aviso por tipo y día, para que se vea en el registro.
+            textos.apuntar_falta(self.conn, d.respuesta, f"No hay textos activos de tipo '{d.respuesta}': no se manda "
+                                 "(como mucho un aviso al día por tipo)", iso(ahora))
+            log.info("@%s: no hay textos activos de tipo «%s»; no se le manda", k["usuario"], d.respuesta)
+            return
+        if d.respuesta and self.conn.execute(
+                "SELECT 1 FROM envios WHERE user_id = ? AND tipo = ? AND estado = 'error_final' AND actualizado_en >= ? "
+                "LIMIT 1", (uid, d.respuesta, iso(ahora - NO_REPETIR_FALLIDO))).fetchone():
+            log.warning("@%s: su «%s» acabó en error hace menos de %s h; no se pone otro en cola", k["usuario"],
+                        d.respuesta, int(NO_REPETIR_FALLIDO.total_seconds() // 3600))
+            return
         if d.respuesta:
             en_marcha = self.conn.execute(
                 f"SELECT 1 FROM envios WHERE user_id = ? AND estado IN ('pendiente', 'enviando') AND tipo IN "

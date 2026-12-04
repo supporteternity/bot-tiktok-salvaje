@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import random
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -16,6 +17,8 @@ from bot.pantallas import ErrorPantalla
 from bot.selectores import Selector
 
 log = logging.getLogger("bot.pantallas")
+
+INTENTOS_IR = 2  # una página que no llega a cargar se pide como mucho dos veces (auditoría 3 dic)
 
 
 @dataclass
@@ -47,16 +50,22 @@ class Contexto:
         return self.pagina.locator(s.con(**valores) if valores else s.css)
 
     def ir(self, url: str) -> None:
-        try:
-            self.pagina.goto(url, wait_until="domcontentloaded", timeout=self.carga_ms)
-        except PlaywrightTimeout:
-            # 1 dic (auditoría): «Page.goto: Timeout 20000ms» en el registro del cliente. TikTok a veces tarda en
-            # dar el «domcontentloaded» (scripts pesados) aunque la página ya está en la dirección pedida y pintando.
-            # Si ya se llegó, se sigue: cada pantalla espera después a SU elemento (y falla con captura si no sale).
-            # Si no se llegó, el error de siempre.
-            if _sin_query(self.pagina.url) != _sin_query(url):
-                raise
-            log.warning("La página tardó más de %s ms en cargar; se sigue: %s", self.carga_ms, _sin_query(url))
+        for intento in range(INTENTOS_IR):
+            try:
+                self.pagina.goto(url, wait_until="domcontentloaded", timeout=self.carga_ms)
+                break
+            except PlaywrightTimeout:
+                # 1 dic (auditoría): «Page.goto: Timeout 20000ms» en el registro del cliente. TikTok a veces tarda en
+                # dar el «domcontentloaded» (scripts pesados) aunque la página ya está en la dirección pedida y
+                # pintando. Si ya se llegó, se sigue: cada pantalla espera después a SU elemento (y falla con captura
+                # si no sale). Si no se llegó: 3 dic (auditoría), se prueba UNA vez más (7 envíos fallaron así el
+                # 3 dic, con la red a tirones); si tampoco, el error de siempre (si no hay internet, lo ve el freno).
+                if _sin_query(self.pagina.url) == _sin_query(url):
+                    log.warning("La página tardó más de %s ms en cargar; se sigue: %s", self.carga_ms, _sin_query(url))
+                    break
+                if intento + 1 >= INTENTOS_IR:
+                    raise
+                log.warning("La página no cargó en %s ms; se prueba otra vez: %s", self.carga_ms, _sin_query(url))
         self.revisar()
 
     def error(self, detalle: str, clase: type[ErrorPantalla] = ErrorPantalla) -> ErrorPantalla:
@@ -115,7 +124,62 @@ def vaciar(ctx: Contexto, campo: Locator) -> None:
 
 
 def escrito_bien(campo: Locator, texto: str) -> bool:
-    return normalizar(campo.inner_text()) == normalizar(texto)
+    return mismo_texto(campo.inner_text(), texto)
+
+
+# Auditoría 3 dic (registro del cliente, 25 veces «el texto escrito no coincide»): el texto del cliente lleva «\n\n👉🏼
+# {landing}». La causa de aquel error eran los saltos de línea (Mayús+Intro enviaba el primer párrafo; arreglado el
+# 1 dic en `teclear`), pero la comparación tampoco debe fallar por lo que TikTok cambia AL PINTAR el texto sin cortarlo:
+# - blancos: saltos de línea, dobles espacios, espacios duros, un espacio de más o de menos junto al emoji o al enlace;
+# - emojis: el selector de variante (U+FE0F/FE0E), el modificador de tono de piel (🏼, U+1F3FB–1F3FF), uniones
+#   invisibles (U+200B–U+200D, U+2060) y la forma Unicode (NFC/NFD);
+# - enlaces: «https://» o «www.» delante y la barra final.
+# Lo que nunca acepta: que falte o sobre una letra, un trozo o el enlace (un texto cortado no coincide).
+_INVISIBLES = re.compile("[︎️​‌‍⁠﻿\U0001f3fb-\U0001f3ff]")
+_URL_ESQUEMA = re.compile(r"https?://(?:www\.)?|(?<![\w.])www\.", re.I)
+_URL_BARRA_FINAL = re.compile(r"(?<=\w)/(?=\s|$)")
+# Tarjeta de vista previa que TikTok puede añadir a un enlace: texto de más DETRÁS del nuestro.
+_MAX_VISTA_PREVIA = 300
+_ENLACE_EN_TEXTO = re.compile(r"https?://|www\.|\b[\w-]+\.(?:com|net|org|io|co|mx|us|app|link|ly|me|info|site|online|page)\b",
+                              re.I)
+
+
+def clave_texto(texto: str) -> str:
+    """El texto reducido a lo que importa para saber si es el mismo (ver arriba): sin blancos, sin marcas invisibles
+    de los emojis, sin tono de piel y sin «https://». Solo para comparar; nunca se escribe."""
+    t = unicodedata.normalize("NFC", texto or "")
+    t = _INVISIBLES.sub("", t)
+    t = _URL_ESQUEMA.sub("", t)
+    t = _URL_BARRA_FINAL.sub("", t)
+    return re.sub(r"\s+", "", t).casefold()
+
+
+def mismo_texto(visto: str, texto: str) -> bool:
+    """¿Lo que se ve en el cuadro (o en el chat) es `texto`, con las transformaciones de pantalla de TikTok?
+    Si el texto lleva un enlace, se acepta además texto de más DETRÁS del nuestro (la tarjeta de vista previa del
+    enlace), siempre que no repita nuestro texto (eso sería haberlo escrito dos veces)."""
+    v, t = clave_texto(visto), clave_texto(texto)
+    if not t:
+        return not v
+    if v == t:
+        return True
+    if not (v.startswith(t) and _ENLACE_EN_TEXTO.search(texto or "")):
+        return False
+    extra = v[len(t):]
+    return len(extra) <= _MAX_VISTA_PREVIA and t[:20] not in extra
+
+
+def empieza_igual(visto: str, texto: str, n: int) -> bool:
+    """¿El mensaje visto empieza como `texto` (sus `n` primeros caracteres útiles)? Con la misma tolerancia que
+    `mismo_texto` (blancos, emojis, «https://»)."""
+    t = clave_texto(texto)[:n]
+    return bool(t) and clave_texto(visto).startswith(t)
+
+
+def es_trozo_de(trozo: str, texto: str) -> bool:
+    """¿`trozo` es el principio de `texto` (un trozo que salió al chat antes de tiempo)?"""
+    c = clave_texto(trozo)
+    return bool(c) and clave_texto(texto).startswith(c)
 
 
 class Escucha:
